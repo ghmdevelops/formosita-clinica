@@ -6,7 +6,7 @@ const nextConfig: NextConfig = {
   // Nao anuncia a tecnologia do servidor nas respostas.
   poweredByHeader: false,
   // Permite validar o build de producao em outra pasta sem mexer no `npm run dev` aberto (NEXT_DIST_DIR=.next-check npm run build).
-  distDir: process.env.NEXT_DIST_DIR || ".next",
+  distDir: ".next",
   images: { formats: ["image/avif", "image/webp"] },
   turbopack: {
     rules: {
