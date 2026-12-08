@@ -1,0 +1,210 @@
+"use client";
+
+import { createUserWithEmailAndPassword, signOut } from "firebase/auth";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useState } from "react";
+import { useAuth } from "@/components/auth-provider";
+import { AuthHeader, Field, GoogleButton, LoadingBlock, OrDivider, PasswordInput, SubmitButton } from "@/components/shared";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { continueWithGoogle, registerClient } from "@/lib/actions";
+import { POLICY_VERSION } from "@/lib/brand";
+import { todayISO } from "@/lib/format";
+import { SOURCE_OPTIONS } from "@/lib/types";
+import { useClinic } from "@/lib/clinic-context";
+import { errorMessage, firebase } from "@/lib/firebase";
+import { isValidPhone } from "@/lib/sms";
+
+function ClientSignupForm() {
+  const { user, profile, loading } = useAuth();
+  const { clinicId, loading: loadingClinic } = useClinic(useSearchParams().get("c"));
+  const [form, setForm] = useState({ name: "", phone: "", email: "", password: "", birthDate: "", source: "" });
+  const [consent, setConsent] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [googlePending, setGooglePending] = useState(false);
+  const [error, setError] = useState("");
+
+  // Entrou (ex.: com Google) mas ainda sem cadastro: so falta concluir.
+  const completing = !!user && !loading && !profile;
+  const name = form.name || user?.displayName || "";
+
+  const bind = (key: keyof typeof form) => ({
+    value: key === "name" ? name : form[key],
+    onChange: (event: React.ChangeEvent<HTMLInputElement>) => setForm((prev) => ({ ...prev, [key]: event.target.value })),
+  });
+
+  function friendly(cause: unknown): string {
+    const text = errorMessage(cause);
+    return /permiss/i.test(text) ? "Esta clínica ainda não aceita cadastros de clientes pela internet. Fale com a recepção." : text;
+  }
+
+  async function google() {
+    setError("");
+    setGooglePending(true);
+    try {
+      // No primeiro acesso o cadastro continua em "Concluir cadastro" (celular, nascimento e aceite da politica).
+      await continueWithGoogle();
+    } catch (cause) {
+      setError(friendly(cause));
+      setGooglePending(false);
+    }
+  }
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    setError("");
+    if (!clinicId) return;
+    if (!isValidPhone(form.phone)) {
+      setError("Informe um celular válido, com DDD.");
+      return;
+    }
+    if (!form.birthDate) return setError("Informe a data de nascimento.");
+    if (!consent) return setError("Para criar a conta, aceite a Política de Privacidade.");
+    setPending(true);
+    try {
+      const account = user ?? (await createUserWithEmailAndPassword(firebase().auth, form.email.trim(), form.password)).user;
+      const google = account.providerData.some((item) => item.providerId === "google.com");
+      await registerClient(
+        { uid: account.uid, email: account.email ?? form.email.trim() },
+        {
+          name: name.trim(),
+          phone: form.phone,
+          clinicId,
+          provider: google ? "google" : "senha",
+          photoUrl: account.photoURL ?? undefined,
+          birthDate: form.birthDate,
+          consentVersion: POLICY_VERSION,
+          source: form.source || undefined,
+        },
+      );
+      // O redirecionamento acontece em ClientSignupPage, quando o perfil chega em tempo real.
+    } catch (cause) {
+      setError(friendly(cause));
+      setPending(false);
+    }
+  }
+
+  return (
+    <>
+      <AuthHeader
+        title={completing ? "Concluir cadastro" : "Criar conta de cliente"}
+        description="Veja seus agendamentos e seu histórico, e fale com a clínica pelo chat."
+      />
+
+      <div className="mt-8 grid gap-5">
+        {error && (
+          <Alert variant="destructive">
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        )}
+        {loadingClinic && <LoadingBlock />}
+        {!loadingClinic && !clinicId && (
+          <Alert>
+            <AlertDescription>O cadastro de clientes online ainda não está disponível. Fale com a recepção da clínica.</AlertDescription>
+          </Alert>
+        )}
+        {!completing && clinicId && (
+          <>
+            <GoogleButton pending={googlePending} onClick={google} />
+            <OrDivider />
+          </>
+        )}
+
+        {clinicId && (
+        <form onSubmit={submit} className="grid gap-5">
+          <Field label="Seu nome">{(id) => <Input id={id} autoComplete="name" required className="h-11" {...bind("name")} />}</Field>
+          <Field label="Celular (WhatsApp)" hint="Usamos para confirmar seus horários.">
+            {(id) => <Input id={id} type="tel" autoComplete="tel" placeholder="(11) 90000-0000" required className="h-11" {...bind("phone")} />}
+          </Field>
+          <Field label="Data de nascimento">
+            {(id) => <Input id={id} type="date" autoComplete="bday" required max={todayISO()} className="h-11" {...bind("birthDate")} />}
+          </Field>
+          <Field label="Como nos conheceu? (opcional)">
+            {(id) => (
+              <Select value={form.source} onValueChange={(source) => setForm((prev) => ({ ...prev, source }))}>
+                <SelectTrigger id={id} className="h-11 w-full">
+                  <SelectValue placeholder="Escolha uma opção" />
+                </SelectTrigger>
+                <SelectContent>
+                  {SOURCE_OPTIONS.map((option) => (
+                    <SelectItem key={option} value={option}>
+                      {option}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
+          </Field>
+          {!completing && (
+            <>
+              <Field label="E-mail">
+                {(id) => <Input id={id} type="email" autoComplete="email" required className="h-11" {...bind("email")} />}
+              </Field>
+              <Field label="Senha" hint="Mínimo de 6 caracteres.">
+                {(id) => <PasswordInput id={id} autoComplete="new-password" minLength={6} required className="h-11" {...bind("password")} />}
+              </Field>
+            </>
+          )}
+          <div className="flex items-start gap-2">
+            <Checkbox id="consent" checked={consent} onCheckedChange={(value) => setConsent(value === true)} className="mt-0.5" />
+            <Label htmlFor="consent" className="text-sm leading-snug font-normal">
+              Li e concordo com a{" "}
+              <Link href="/privacidade" target="_blank" className="text-primary underline underline-offset-4">
+                Política de Privacidade
+              </Link>
+              .
+            </Label>
+          </div>
+          <SubmitButton pending={pending} className="h-11 w-full text-base">
+            {completing ? "Concluir cadastro" : "Criar conta"}
+          </SubmitButton>
+        </form>
+        )}
+      </div>
+
+      <div className="mt-8 grid gap-2 text-center text-sm text-muted-foreground">
+        {completing ? (
+          <Button type="button" variant="link" className="h-auto p-0" onClick={() => signOut(firebase().auth)}>
+            Sair desta conta
+          </Button>
+        ) : (
+          <p>
+            Já tem conta?{" "}
+            <Link href="/login" className="font-medium text-primary underline-offset-4 hover:underline">
+              Entrar
+            </Link>
+          </p>
+        )}
+        <p className="text-xs">
+          Você é a clínica ou vai entrar na equipe?{" "}
+          <Link href="/cadastro" className="underline underline-offset-4 hover:text-foreground">
+            Cadastre-se aqui
+          </Link>
+        </p>
+      </div>
+    </>
+  );
+}
+
+/** O formulario (com a senha digitada) sai da tela assim que o cadastro conclui; /dashboard direciona cliente ou equipe. */
+export default function ClientSignupPage() {
+  const { user, profile } = useAuth();
+  const router = useRouter();
+  const registered = !!user && !!profile;
+
+  useEffect(() => {
+    if (registered) router.replace("/dashboard");
+  }, [registered, router]);
+
+  if (registered) return <LoadingBlock />;
+  return (
+    <Suspense fallback={<LoadingBlock />}>
+      <ClientSignupForm />
+    </Suspense>
+  );
+}

@@ -1,0 +1,336 @@
+"use client";
+
+import { Check, CheckCheck, Megaphone, MessageSquareText, Pin, PinOff, Plus, Trash2 } from "lucide-react";
+import { useState } from "react";
+import { toast } from "sonner";
+import { useSession } from "@/components/auth-provider";
+import { ConfirmDialog, EmptyState, Field, LoadingBlock, PageHeader, Spinner, SubmitButton } from "@/components/shared";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
+import { useMembers } from "@/hooks/use-clinic";
+import { useList } from "@/hooks/use-realtime";
+import { markNoticeRead, patchItem, publishNotice, removeItem } from "@/lib/actions";
+import { errorMessage } from "@/lib/firebase";
+import { formatDateTime } from "@/lib/format";
+import { dateInSaoPaulo, noticesMessage } from "@/lib/sms";
+import { reportSmsResult, sendSms } from "@/lib/sms-client";
+import { AUDIENCE_LABEL, type ClientNotice, type Notice, type NoticeAudience, type NoticePriority } from "@/lib/types";
+import { cn } from "@/lib/utils";
+
+const PRIORITY: Record<NoticePriority, { label: string; badge: string; card: string }> = {
+  info: { label: "Informativo", badge: "border-chart-5/40 bg-chart-5/15", card: "" },
+  importante: { label: "Importante", badge: "border-warning/40 bg-warning/15", card: "ring-warning/40" },
+  urgente: { label: "Urgente", badge: "border-destructive/30 bg-destructive/10 text-destructive", card: "ring-destructive/40" },
+};
+
+function NoticeForm({ onDone }: { onDone: () => void }) {
+  const session = useSession();
+  const { members, activeIds } = useMembers();
+  const [form, setForm] = useState({ title: "", body: "", priority: "info" as NoticePriority, pinned: false });
+  const [audience, setAudience] = useState<NoticeAudience>("equipe");
+  const [alsoSms, setAlsoSms] = useState(false);
+  const [pending, setPending] = useState(false);
+  const set = (patch: Partial<typeof form>) => setForm((prev) => ({ ...prev, ...patch }));
+  const withPhone = members.filter((member) => member.active && member.phone && member.id !== session.uid);
+  const toTeam = audience !== "clientes";
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    setPending(true);
+    try {
+      const notice = { ...form, title: form.title.trim(), body: form.body.trim() };
+      await publishNotice(session, { ...notice, audience }, activeIds);
+      toast.success(
+        audience === "clientes"
+          ? "Aviso publicado para os clientes (aparece no painel de quem tem conta)."
+          : audience === "todos"
+            ? "Aviso publicado para a equipe e para os clientes."
+            : "Aviso publicado. A equipe foi notificada.",
+      );
+      if (toTeam && alsoSms && withPhone.length > 0) {
+        // O aviso ja esta publicado: uma falha no SMS e informada, mas nao desfaz a publicacao.
+        const text = noticesMessage(session.clinic.name, [notice], "novo aviso");
+        await sendSms(session, "aviso", withPhone.map((member) => ({ to: member.phone as string, text })))
+          .then(reportSmsResult)
+          .catch((error) => toast.error(`O aviso foi publicado, mas o SMS falhou: ${errorMessage(error)}`));
+      }
+      onDone();
+    } catch (error) {
+      toast.error(errorMessage(error));
+      setPending(false);
+    }
+  }
+
+  return (
+    <form onSubmit={submit} className="grid gap-4">
+      <Field
+        label="Quem recebe"
+        hint="Para dar um recado diferente à equipe e aos clientes, publique dois avisos, um para cada público."
+      >
+        {(id) => (
+          <Select value={audience} onValueChange={(value) => setAudience(value as NoticeAudience)}>
+            <SelectTrigger id={id} className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {Object.entries(AUDIENCE_LABEL).map(([value, label]) => (
+                <SelectItem key={value} value={value}>
+                  {label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
+      </Field>
+      <Field label="Título">{(id) => <Input id={id} required maxLength={80} value={form.title} onChange={(e) => set({ title: e.target.value })} />}</Field>
+      <Field label="Mensagem">
+        {(id) => <Textarea id={id} rows={5} required value={form.body} onChange={(e) => set({ body: e.target.value })} />}
+      </Field>
+      <div className="grid grid-cols-2 gap-4">
+        <Field label="Prioridade">
+          {(id) => (
+            <Select value={form.priority} onValueChange={(priority) => set({ priority: priority as NoticePriority })}>
+              <SelectTrigger id={id} className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {Object.entries(PRIORITY).map(([value, { label }]) => (
+                  <SelectItem key={value} value={value}>
+                    {label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+        </Field>
+        <Field label="Fixar no topo">{(id) => <Switch id={id} checked={form.pinned} onCheckedChange={(pinned) => set({ pinned })} />}</Field>
+      </div>
+      {toTeam && (
+        <Field
+          label="Enviar também por SMS (equipe)"
+          hint={
+            withPhone.length > 0
+              ? `${withPhone.length} pessoa(s) da equipe com celular cadastrado receberão o aviso por SMS.`
+              : "Ninguém da equipe tem celular cadastrado (Equipe → coluna Celular)."
+          }
+        >
+          {(id) => <Switch id={id} checked={alsoSms} disabled={withPhone.length === 0} onCheckedChange={setAlsoSms} />}
+        </Field>
+      )}
+      <DialogFooter>
+        <Button type="button" variant="outline" onClick={onDone}>
+          Cancelar
+        </Button>
+        <SubmitButton pending={pending}>Publicar</SubmitButton>
+      </DialogFooter>
+    </form>
+  );
+}
+
+/** Avisos publicados para os clientes (so o admin ve esta lista; os clientes leem no portal). */
+function ClientNoticesSection() {
+  const { base } = useSession();
+  const { data, loading } = useList<ClientNotice>(`${base}/clientNotices`);
+  const notices = [...data].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.createdAt - a.createdAt);
+
+  return (
+    <section className="grid gap-3">
+      <div>
+        <h2 className="font-heading text-lg font-semibold">Avisos para os clientes</h2>
+        <p className="text-sm text-muted-foreground">Aparecem na aba “Avisos” do painel de cada cliente que tem conta.</p>
+      </div>
+      {loading ? (
+        <LoadingBlock />
+      ) : notices.length === 0 ? (
+        <p className="rounded-xl border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">Nenhum aviso para clientes ainda.</p>
+      ) : (
+        notices.map((notice) => (
+          <Card key={notice.id} className={PRIORITY[notice.priority].card}>
+            <CardHeader>
+              <CardTitle className="flex flex-wrap items-center gap-2">
+                {notice.pinned && <Pin className="size-4 text-primary" aria-label="Fixado" />}
+                {notice.title}
+                <Badge variant="outline" className={PRIORITY[notice.priority].badge}>
+                  {PRIORITY[notice.priority].label}
+                </Badge>
+              </CardTitle>
+              <p className="text-xs text-muted-foreground">
+                {notice.authorName} · {formatDateTime(notice.createdAt)}
+              </p>
+            </CardHeader>
+            <CardContent>
+              <p className="whitespace-pre-line">{notice.body}</p>
+            </CardContent>
+            <CardFooter className="justify-end">
+              <ConfirmDialog
+                trigger={
+                  <Button variant="ghost" size="sm">
+                    <Trash2 /> Excluir
+                  </Button>
+                }
+                title="Excluir aviso para clientes?"
+                description="Ele deixa de aparecer no painel dos clientes."
+                confirmLabel="Excluir"
+                destructive
+                onConfirm={() =>
+                  removeItem(`${base}/clientNotices/${notice.id}`).then(
+                    () => toast.success("Aviso excluído."),
+                    (error) => toast.error(errorMessage(error)),
+                  )
+                }
+              />
+            </CardFooter>
+          </Card>
+        ))
+      )}
+    </section>
+  );
+}
+
+export default function NoticesPage() {
+  const session = useSession();
+  const { base, uid, isAdmin } = session;
+  const { data, loading } = useList<Notice>(`${base}/notices`);
+  const { members } = useMembers();
+  const [creating, setCreating] = useState(false);
+  const [digesting, setDigesting] = useState(false);
+
+  const team = members.filter((member) => member.active);
+  const notices = [...data].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.createdAt - a.createdAt);
+
+  const act = (action: Promise<void>, message?: string) =>
+    action.then(
+      () => message && toast.success(message),
+      (error) => toast.error(errorMessage(error)),
+    );
+
+  // Resumo dos avisos publicados hoje, enviado por SMS a todos da equipe que tem celular cadastrado.
+  async function sendTodayDigest() {
+    const today = dateInSaoPaulo(Date.now());
+    const todays = notices.filter((notice) => dateInSaoPaulo(notice.createdAt) === today);
+    const targets = team.filter((member) => member.phone).map((member) => ({ to: member.phone as string, text: noticesMessage(session.clinic.name, todays) }));
+    if (todays.length === 0) return toast.info("Nenhum aviso foi publicado hoje.");
+    if (targets.length === 0) return toast.info("Ninguém da equipe tem celular cadastrado (Equipe → coluna Celular).");
+    setDigesting(true);
+    await sendSms(session, "aviso", targets).then(reportSmsResult, (error) => toast.error(errorMessage(error)));
+    setDigesting(false);
+  }
+
+  return (
+    <>
+      <PageHeader title="Avisos" description="Comunicados da clínica para toda a equipe. Confirme a leitura de cada um.">
+        {isAdmin && (
+          <>
+            <Button variant="outline" onClick={sendTodayDigest} disabled={digesting}>
+              {digesting ? <Spinner /> : <MessageSquareText />} SMS dos avisos de hoje
+            </Button>
+            <Button onClick={() => setCreating(true)}>
+              <Plus /> Novo aviso
+            </Button>
+          </>
+        )}
+      </PageHeader>
+
+      {loading ? (
+        <LoadingBlock />
+      ) : notices.length === 0 ? (
+        <EmptyState icon={Megaphone} title="Nenhum aviso" description="Os comunicados publicados pela administração aparecem aqui." />
+      ) : (
+        <div className="grid gap-3">
+          {notices.map((notice) => {
+            const read = !!notice.readBy?.[uid];
+            const readers = team.filter((member) => notice.readBy?.[member.id]);
+            const waiting = team.filter((member) => !notice.readBy?.[member.id]);
+            return (
+              <Card key={notice.id} className={cn(PRIORITY[notice.priority].card, !read && "bg-accent/40")}>
+                <CardHeader>
+                  <CardTitle className="flex flex-wrap items-center gap-2">
+                    {notice.pinned && <Pin className="size-4 text-primary" aria-label="Fixado" />}
+                    <span>{notice.title}</span>
+                    <Badge variant="outline" className={PRIORITY[notice.priority].badge}>
+                      {PRIORITY[notice.priority].label}
+                    </Badge>
+                    {!read && <Badge>Novo</Badge>}
+                  </CardTitle>
+                  <p className="text-xs text-muted-foreground">
+                    {notice.authorName} · {formatDateTime(notice.createdAt)}
+                  </p>
+                </CardHeader>
+                <CardContent>
+                  <p className="whitespace-pre-line">{notice.body}</p>
+                </CardContent>
+                <CardFooter className="flex-wrap gap-2">
+                  {read ? (
+                    <span className="flex items-center gap-1.5 text-sm text-success">
+                      <CheckCheck className="size-4" /> Você confirmou a leitura
+                    </span>
+                  ) : (
+                    <Button size="sm" onClick={() => act(markNoticeRead(session, notice.id))}>
+                      <Check /> Li e estou ciente
+                    </Button>
+                  )}
+                  {isAdmin && (
+                    <div className="ml-auto flex flex-wrap items-center gap-1">
+                      <Popover>
+                        <PopoverTrigger asChild>
+                          <Button variant="ghost" size="sm">
+                            Lido por {readers.length} de {team.length}
+                          </Button>
+                        </PopoverTrigger>
+                        <PopoverContent align="end" className="w-60 text-sm">
+                          <p className="font-medium">Confirmaram</p>
+                          <p className="text-muted-foreground">{readers.map((member) => member.name).join(", ") || "Ninguém ainda"}</p>
+                          <p className="font-medium">Faltam</p>
+                          <p className="text-muted-foreground">{waiting.map((member) => member.name).join(", ") || "Ninguém"}</p>
+                        </PopoverContent>
+                      </Popover>
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={notice.pinned ? "Desafixar" : "Fixar no topo"}
+                        onClick={() => act(patchItem(`${base}/notices/${notice.id}`, { pinned: !notice.pinned }))}
+                      >
+                        {notice.pinned ? <PinOff /> : <Pin />}
+                      </Button>
+                      <ConfirmDialog
+                        trigger={
+                          <Button variant="ghost" size="icon-sm" aria-label="Excluir aviso">
+                            <Trash2 />
+                          </Button>
+                        }
+                        title="Excluir aviso?"
+                        description="O aviso e as confirmações de leitura serão removidos."
+                        confirmLabel="Excluir"
+                        destructive
+                        onConfirm={() => act(removeItem(`${base}/notices/${notice.id}`), "Aviso excluído.")}
+                      />
+                    </div>
+                  )}
+                </CardFooter>
+              </Card>
+            );
+          })}
+        </div>
+      )}
+
+      {isAdmin && <ClientNoticesSection />}
+
+      <Dialog open={creating} onOpenChange={setCreating}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Novo aviso</DialogTitle>
+            <DialogDescription>Escolha quem recebe. A equipe é notificada; os clientes veem no painel deles.</DialogDescription>
+          </DialogHeader>
+          {creating && <NoticeForm onDone={() => setCreating(false)} />}
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}

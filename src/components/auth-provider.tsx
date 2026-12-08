@@ -1,0 +1,81 @@
+"use client";
+
+import { onAuthStateChanged, type User } from "firebase/auth";
+import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { useValue } from "@/hooks/use-realtime";
+import { firebase } from "@/lib/firebase";
+import type { Clinic, Member, Role, UserProfile } from "@/lib/types";
+
+interface AuthState {
+  /** undefined = ainda verificando a sessao. */
+  user: User | null | undefined;
+  profile: UserProfile | null;
+  clinic: Clinic | null;
+  member: Member | null;
+  loading: boolean;
+}
+
+const AuthContext = createContext<AuthState | null>(null);
+
+export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const [user, setUser] = useState<User | null | undefined>(undefined);
+
+  useEffect(() => onAuthStateChanged(firebase().auth, setUser), []);
+
+  const uid = user?.uid ?? null;
+  const profile = useValue<UserProfile>(uid && `users/${uid}`);
+  const clinicId = profile.data?.clinicId ?? null;
+  const member = useValue<Member>(clinicId && uid && `clinics/${clinicId}/members/${uid}`);
+  // Os dados da clinica so sao legiveis para a equipe ativa; clientes (cadastro sem liberacao) nem tentam ler.
+  const staffClinicId = member.data?.active ? clinicId : null;
+  const clinic = useValue<Clinic>(staffClinicId && `clinics/${staffClinicId}/info`);
+
+  const value = useMemo<AuthState>(
+    () => ({
+      user,
+      profile: profile.data,
+      clinic: clinic.data,
+      member: member.data,
+      loading: user === undefined || profile.loading || member.loading || clinic.loading,
+    }),
+    [user, profile.data, profile.loading, clinic.data, clinic.loading, member.data, member.loading],
+  );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
+
+export function useAuth(): AuthState {
+  const context = useContext(AuthContext);
+  if (!context) throw new Error("useAuth precisa estar dentro de <AuthProvider>");
+  return context;
+}
+
+export interface Session {
+  uid: string;
+  name: string;
+  email: string;
+  clinicId: string;
+  clinic: Clinic;
+  role: Role;
+  jobTitle?: string;
+  /** Acesso a todo o sistema (administrador ou gerente). */
+  isAdmin: boolean;
+  /** So o administrador libera pessoas para a equipe, convida e muda acessos. */
+  canRelease: boolean;
+  commissionPct: number;
+  /** Prefixo de todos os dados da clinica: `clinics/{clinicId}`. */
+  base: string;
+}
+
+const SessionContext = createContext<Session | null>(null);
+
+export function SessionProvider({ session, children }: { session: Session; children: React.ReactNode }) {
+  return <SessionContext.Provider value={session}>{children}</SessionContext.Provider>;
+}
+
+/** Sessao garantida: so pode ser usado dentro da area logada (abaixo de <AppShell>). */
+export function useSession(): Session {
+  const session = useContext(SessionContext);
+  if (!session) throw new Error("useSession precisa estar dentro da área logada");
+  return session;
+}
