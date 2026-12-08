@@ -1,0 +1,534 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Formosita - Centro de Estética | Apresentação do sistema</title>
+<style>
+:root{--brand:#b02a68;--brand2:#8f1f55;--dark:#2a0f1e;--ink:#241820;--muted:#6b5a64;--soft:#fbf3f7;--line:#ecd9e3;--ok:#1f9d6b;--warn:#c98200;--bad:#d1304f;--card:#fff}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;color:var(--ink);background:#f4e9ef;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.deck{position:fixed;inset:0}
+.slide{position:absolute;inset:0;display:none;flex-direction:column;gap:2.2vh;padding:5.5vh 6vw 9vh;overflow:auto;background:#fff}
+.slide.active{display:flex}
+.slide.cover,.slide.end{background:linear-gradient(135deg,#c93c7c 0%,var(--brand2) 55%,var(--dark) 100%);color:#fff;justify-content:center}
+.slide.dark{background:var(--dark);color:#fff}
+h1{font-size:clamp(30px,5.4vw,66px);line-height:1.05;margin:0;letter-spacing:-.02em}
+h2{font-size:clamp(24px,3.4vw,42px);line-height:1.1;margin:0;letter-spacing:-.015em}
+h3{font-size:clamp(15px,1.5vw,19px);margin:0 0 .35em}
+p{margin:0;line-height:1.5}
+.kicker{font-size:clamp(11px,1.1vw,14px);letter-spacing:.18em;text-transform:uppercase;font-weight:700;color:var(--brand)}
+.cover .kicker,.end .kicker,.dark .kicker{color:#ffd1e6}
+.lead{font-size:clamp(15px,1.7vw,22px);color:var(--muted);max-width:60ch}
+.cover .lead,.end .lead,.dark .lead{color:#ffe7f1}
+.grid{display:grid;gap:1.6vh 1.4vw}
+.g2{grid-template-columns:repeat(2,1fr)}.g3{grid-template-columns:repeat(3,1fr)}.g4{grid-template-columns:repeat(4,1fr)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:1.6vh 1.2vw;box-shadow:0 1px 2px rgba(80,20,50,.05)}
+.dark .card{background:#3a1a2b;border-color:#5b2a43;color:#fff}
+.card p,.card li{font-size:clamp(12px,1.18vw,15.5px);color:var(--muted)}
+.dark .card p,.dark .card li{color:#f2cfe0}
+.card h3{color:var(--ink)}.dark .card h3{color:#fff}
+ul{margin:.3em 0 0;padding-left:1.15em}li{margin:.25em 0;line-height:1.4}
+.tag{display:inline-block;font-size:clamp(10px,1vw,13px);font-weight:700;padding:.25em .7em;border-radius:99px;background:var(--soft);color:var(--brand);border:1px solid var(--line)}
+.cover .tag{background:rgba(255,255,255,.14);color:#fff;border-color:rgba(255,255,255,.3)}
+.chips{display:flex;flex-wrap:wrap;gap:.6vh .6vw}
+.num{display:inline-flex;align-items:center;justify-content:center;width:2.1em;height:2.1em;border-radius:50%;background:var(--brand);color:#fff;font-weight:700;font-size:clamp(11px,1.1vw,15px);flex:none}
+table{width:100%;border-collapse:collapse;font-size:clamp(11.5px,1.2vw,15.5px)}
+th,td{text-align:left;padding:1.05vh .9vw;border-bottom:1px solid var(--line);vertical-align:top}
+th{background:var(--soft);color:var(--brand2);font-size:.85em;text-transform:uppercase;letter-spacing:.06em}
+td:first-child{font-weight:600;white-space:nowrap}
+.flow{display:grid;grid-template-columns:repeat(7,1fr);gap:.8vw;align-items:stretch}
+.step{background:var(--soft);border:1px solid var(--line);border-radius:14px;padding:1.4vh .8vw;display:grid;gap:.8vh;align-content:start}
+.step p{font-size:clamp(11px,1.05vw,14px);color:var(--ink)}
+.step b{font-size:clamp(11.5px,1.15vw,15px)}
+.hl{border:2px solid var(--brand);background:linear-gradient(180deg,#fff,var(--soft))}
+.note{font-size:clamp(10.5px,1vw,13px);color:var(--muted);font-style:italic}
+.dark .note,.cover .note,.end .note{color:#e7b7cc}
+.row{display:flex;gap:1.4vw;align-items:flex-start}.row>*{flex:1}
+.mock{background:#fff;border:1px solid var(--line);border-radius:14px;overflow:hidden;box-shadow:0 8px 24px rgba(80,20,50,.10);color:var(--ink)}
+.mock .bar{background:var(--soft);border-bottom:1px solid var(--line);padding:.8vh .9vw;font-size:clamp(10px,.95vw,12.5px);color:var(--muted);display:flex;gap:.4em;align-items:center}
+.dot{width:.7em;height:.7em;border-radius:50%;background:#e6c5d5;display:inline-block}
+.side{display:grid;gap:.5vh;padding:1.1vh .9vw}
+.side div{display:flex;justify-content:space-between;align-items:center;padding:.8vh .8vw;border-radius:9px;font-size:clamp(11px,1.1vw,14px)}
+.side .on{background:var(--soft);color:var(--brand2);font-weight:700}
+.badge{background:var(--bad);color:#fff;border-radius:99px;font-size:.78em;padding:.05em .55em;font-weight:700}
+.badge.y{background:var(--warn)}
+.alert{margin:1vh .9vw;padding:1.1vh .9vw;border-radius:10px;font-size:clamp(11px,1.1vw,14px);background:#fdecef;color:#8d1730;border:1px solid #f4b6c3}
+.alert.y{background:#fff6e0;color:#7a5200;border-color:#f3d48a}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:.6vw;padding:1.1vh .9vw}
+.kpi{border:1px solid var(--line);border-radius:10px;padding:.9vh .7vw}
+.kpi small{display:block;color:var(--muted);font-size:clamp(9.5px,.9vw,12px)}
+.kpi b{font-size:clamp(13px,1.5vw,20px)}
+.ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}
+.bars{display:flex;align-items:flex-end;gap:.45vw;height:14vh;padding:0 .9vw 1.1vh}
+.bars i{flex:1;background:linear-gradient(180deg,#d9569a,var(--brand2));border-radius:5px 5px 0 0;display:block}
+.bars i.cur{background:linear-gradient(180deg,#3cc593,var(--ok))}
+.ins{display:grid;gap:.5vh;padding:0 .9vw 1.1vh}
+.ins div{font-size:clamp(10.5px,1.05vw,13.5px);padding:.7vh .7vw;border-radius:8px;border:1px solid var(--line);background:#fff}
+.ins .g{border-left:4px solid var(--ok)}.ins .r{border-left:4px solid var(--bad)}.ins .a{border-left:4px solid var(--warn)}
+.slots{display:grid;grid-template-columns:repeat(5,1fr);gap:.4vw;padding:1.1vh .9vw}
+.slots span{border:1px solid var(--line);border-radius:8px;text-align:center;padding:.7vh 0;font-size:clamp(10.5px,1vw,13px);background:#fff}
+.slots .x{background:#f2e8ed;color:#b9a3ae;text-decoration:line-through}
+.slots .s{background:var(--brand);color:#fff;border-color:var(--brand)}
+.share{background:linear-gradient(135deg,#c93c7c,var(--brand2) 60%,var(--dark));color:#fff;padding:2.2vh 1.4vw;border-radius:12px}
+.share b{display:block;font-size:clamp(14px,1.7vw,22px);line-height:1.15;margin:.4em 0}
+.share small{opacity:.9;font-size:clamp(10px,1vw,13px)}
+.foot{position:absolute;left:6vw;bottom:2.4vh;font-size:clamp(10px,.95vw,12px);color:var(--muted)}
+.cover .foot,.end .foot,.dark .foot{color:#f0bfd6}
+.controls{position:fixed;right:1.2vw;bottom:1.4vh;display:flex;gap:.4vw;align-items:center;z-index:5;background:rgba(255,255,255,.92);border:1px solid var(--line);border-radius:12px;padding:.5vh .6vw;box-shadow:0 6px 18px rgba(80,20,50,.18)}
+.controls button{border:1px solid var(--line);background:#fff;border-radius:9px;padding:.55vh .9vw;font-size:clamp(11px,1vw,13px);cursor:pointer;color:var(--ink)}
+.controls button:hover{background:var(--soft)}
+.controls .count{font-size:clamp(11px,1vw,13px);color:var(--muted);min-width:4.2em;text-align:center}
+.progress{position:fixed;left:0;top:0;height:.6vh;background:var(--brand);width:0;z-index:6;transition:width .25s}
+@media (max-width:900px){
+ .g2,.g3,.g4{grid-template-columns:1fr}.flow{grid-template-columns:1fr}.row{flex-direction:column}
+ td:first-child{white-space:normal}.slide{padding:4vh 5vw 12vh}
+}
+@media print{
+ @page{size:A4 landscape;margin:0}
+ html,body{height:auto;background:#fff}
+ .deck{position:static}
+ .slide{display:flex!important;position:relative;inset:auto;width:297mm;height:210mm;overflow:hidden;page-break-after:always;break-after:page;padding:11mm 14mm 14mm}
+ .controls,.progress{display:none!important}
+}
+</style>
+</head>
+<body>
+<div class="progress" id="bar"></div>
+<main class="deck" id="deck">
+
+<!-- 1 CAPA -->
+<section class="slide cover">
+  <span class="kicker">Apresentação do sistema</span>
+  <h1>Formosita<br>Centro de Estética</h1>
+  <p class="lead">Gestão completa da clínica, do primeiro clique do cliente ao fechamento do mês: agenda, estoque, pagamentos, financeiro, equipe e relacionamento em um só lugar, em tempo real e no celular.</p>
+  <div class="chips">
+    <span class="tag">Site e agendamento online</span><span class="tag">Agenda e atendimento</span><span class="tag">Estoque integrado</span>
+    <span class="tag">Pagamentos com recibo</span><span class="tag">Dashboard financeiro</span><span class="tag">Portal do cliente</span><span class="tag">LGPD</span>
+  </div>
+  <span class="foot">Use as setas do teclado para navegar &nbsp;·&nbsp; F = tela cheia &nbsp;·&nbsp; botão "PDF" para salvar</span>
+</section>
+
+<!-- 2 VISAO GERAL -->
+<section class="slide">
+  <span class="kicker">Visão geral</span>
+  <h2>Tudo o que a clínica faz, no mesmo lugar</h2>
+  <p class="lead">Um único sistema conecta quem agenda, quem atende, quem cuida do estoque e quem paga as contas. Cada pessoa vê só o que precisa.</p>
+  <div class="grid g3">
+    <div class="card"><h3>Site que atrai e agenda</h3><p>Página inicial profissional, agendamento online com horários livres, páginas por procedimento e compartilhamento bonito no WhatsApp.</p></div>
+    <div class="card"><h3>Agenda e atendimento</h3><p>Agenda por profissional, lista do dia (veio, faltou, reagendar), lembrete com confirmação de 1 toque e lista de espera.</p></div>
+    <div class="card"><h3>Estoque ligado aos procedimentos</h3><p>Cada atendimento concluído baixa os materiais sozinho. O sistema avisa antes de faltar e quando algo vai vencer.</p></div>
+    <div class="card"><h3>Pagamentos e financeiro</h3><p>Pagamento com foto do recibo, cartão parcelado, inadimplência em destaque, dashboard, fluxo de caixa e relatório do contador.</p></div>
+    <div class="card"><h3>Equipe organizada</h3><p>Cargos livres, níveis de acesso, comissões, avisos e pendências com "Estou ciente" gravado no banco.</p></div>
+    <div class="card"><h3>Portal do cliente</h3><p>O cliente cria a conta, vê seus agendamentos e histórico, conversa com a clínica e controla seus dados.</p></div>
+  </div>
+  <div class="grid g4">
+    <div class="card"><h3>5 níveis</h3><p>de acesso da equipe, mais o portal do cliente</p></div>
+    <div class="card"><h3>Tempo real</h3><p>sem precisar atualizar a tela</p></div>
+    <div class="card"><h3>Celular, tablet e PC</h3><p>instalável como aplicativo (PWA)</p></div>
+    <div class="card"><h3>LGPD</h3><p>política, consentimento e auditoria</p></div>
+  </div>
+  <span class="foot">Formosita · Visão geral</span>
+</section>
+
+<!-- 3 GAPS -->
+<section class="slide">
+  <span class="kicker">Lacunas do dia a dia</span>
+  <h2>Os gaps comuns de uma clínica e como o sistema responde</h2>
+  <table>
+    <thead><tr><th>O gap</th><th>O que o sistema faz</th></tr></thead>
+    <tbody>
+      <tr><td>Agenda no caderno e no WhatsApp</td><td>Agenda por profissional em tempo real; dois atendimentos no mesmo horário são bloqueados; o cliente só vê horários livres.</td></tr>
+      <tr><td>Faltas e remarcações de última hora</td><td>Lembrete 24h antes com link de 1 toque (confirmar, remarcar ou cancelar), lista de espera para ocupar a vaga e sinal sugerido para quem já faltou.</td></tr>
+      <tr><td>Estoque que acaba sem aviso</td><td>Baixa automática por procedimento, previsão para 30 dias, alerta de validade, leitura de código de barras e compra sugerida.</td></tr>
+      <tr><td>Pagamento sem comprovante</td><td>Foto nítida do recibo obrigatória (o sistema confere foco, luz e resolução) e cartão com número e valor das parcelas.</td></tr>
+      <tr><td>Atendimento feito e pagamento esquecido</td><td>Alerta de inadimplência no menu, faixa de aviso, SMS à equipe e cobrança ao cliente em 1 toque.</td></tr>
+      <tr><td>Financeiro "no escuro"</td><td>Dashboard com ganhos e perdas, meta do mês, fluxo de caixa projetado e relatório para o contador.</td></tr>
+      <tr><td>Recados que se perdem na equipe</td><td>Avisos por público e pendências individuais com confirmação "Estou ciente" gravada com data e hora.</td></tr>
+      <tr><td>Dados pessoais sem controle</td><td>Política de privacidade, consentimento versionado, acesso por nível, auditoria de alterações e backup.</td></tr>
+    </tbody>
+  </table>
+  <span class="foot">Formosita · Gaps e respostas</span>
+</section>
+
+<!-- 4 COMO FUNCIONA -->
+<section class="slide">
+  <span class="kicker">Como o sistema funciona</span>
+  <h2>O caminho de um atendimento, ponta a ponta</h2>
+  <div class="flow">
+    <div class="step"><span class="num">1</span><b>Cliente agenda</b><p>No site, pelo QR Code, pelo chat ou por telefone. Escolhe procedimento, dia e horário livre.</p></div>
+    <div class="step"><span class="num">2</span><b>Recepção confirma</b><p>O pedido chega em Solicitações. Com 1 clique vira agendamento (com sinal, se houver).</p></div>
+    <div class="step"><span class="num">3</span><b>Lembrete 24h</b><p>O cliente recebe o link e confirma, remarca ou cancela. A agenda se atualiza.</p></div>
+    <div class="step"><span class="num">4</span><b>No dia</b><p>Lista do dia: veio, faltou ou reagendar. Faltou libera o horário.</p></div>
+    <div class="step"><span class="num">5</span><b>Atendimento concluído</b><p>Baixa o estoque, calcula a comissão e lança o financeiro numa gravação só.</p></div>
+    <div class="step"><span class="num">6</span><b>Pagamento</b><p>Registrado com foto do recibo. Sem pagamento, o atendimento vira inadimplência.</p></div>
+    <div class="step"><span class="num">7</span><b>Gestão</b><p>Dashboard, fluxo de caixa, avaliação do cliente e relatórios do mês.</p></div>
+  </div>
+  <div class="grid g3">
+    <div class="card"><h3>Tudo conectado</h3><p>Concluir um atendimento atualiza agenda, estoque, comissão, financeiro e portal do cliente ao mesmo tempo.</p></div>
+    <div class="card"><h3>Sem retrabalho</h3><p>O dado é digitado uma vez (cliente, procedimento, valor) e reaparece onde precisa.</p></div>
+    <div class="card"><h3>Sem esquecimentos</h3><p>Alertas lembram o que ficou pendente: pagamento, estoque, aviso não lido, pendência sem ciência.</p></div>
+  </div>
+  <span class="foot">Formosita · Fluxo</span>
+</section>
+
+<!-- 5 PERFIS -->
+<section class="slide">
+  <span class="kicker">Quem usa o quê</span>
+  <h2>Cada pessoa vê só o que é dela</h2>
+  <table>
+    <thead><tr><th>Perfil</th><th>O que acessa</th></tr></thead>
+    <tbody>
+      <tr><td>Administrador</td><td>Tudo, inclusive liberar pessoas para a equipe, convites, níveis de acesso, auditoria e backup.</td></tr>
+      <tr><td>Gerente</td><td>Todo o sistema (financeiro, procedimentos, configurações, inadimplências, avisos), menos as liberações de pessoas.</td></tr>
+      <tr><td>Profissional</td><td>Agenda e atendimentos dele, comissão e extrato de ganhos, avisos e pendências.</td></tr>
+      <tr><td>Recepção</td><td>Agenda, clientes, solicitações do site, conversas, pagamentos, pacotes, lista de espera e relacionamento.</td></tr>
+      <tr><td>Apoio (ex.: faxineira, copeira)</td><td>Só Início, Compras (para pedir material) e Avisos. Agenda e clientes ficam bloqueados, inclusive no banco de dados.</td></tr>
+      <tr><td>Cliente</td><td>Portal próprio: seus agendamentos, histórico, avisos, conversa com a clínica e seus dados. Nada da clínica fica acessível.</td></tr>
+    </tbody>
+  </table>
+  <p class="note">O cargo é livre (Doutor(a), Esteticista, Faxineira, Gerente...) e separado do nível de acesso: ao digitar um cargo conhecido, o acesso sugerido já vem preenchido.</p>
+  <span class="foot">Formosita · Perfis de acesso</span>
+</section>
+
+<!-- 6 SITE -->
+<section class="slide">
+  <span class="kicker">Site público</span>
+  <h2>Um site que apresenta, convence e agenda</h2>
+  <div class="row">
+    <div class="grid" style="flex:1.3">
+      <div class="card"><h3>Página inicial de venda</h3><p>Benefícios, "como funciona", dúvidas frequentes, depoimentos reais (só aparecem se houver avaliações autorizadas) e a seção "Onde estamos" com endereço, telefone, WhatsApp, "Como chegar" e horário.</p></div>
+      <div class="card"><h3>Páginas por procedimento</h3><p>Cada procedimento ganha sua página (nome, duração, valor, descrição e botão "Agendar este procedimento"), pensada para aparecer no Google.</p></div>
+      <div class="card"><h3>SEO profissional</h3><p>Sitemap, robots, dados estruturados do negócio e de cada serviço, títulos e descrições por página, ícone do site e área logada fora dos buscadores.</p></div>
+      <div class="card"><h3>Instalável como app</h3><p>Botão "Instalar aplicativo" no site; no iPhone, o passo a passo do Safari. Atalhos: agendar, painel, agenda, pagamentos.</p></div>
+    </div>
+    <div style="flex:1">
+      <p class="note" style="margin-bottom:.8vh">Cartão que aparece ao compartilhar o link (ilustração):</p>
+      <div class="share"><small>FORMOSITA · CENTRO DE ESTÉTICA</small><b>Sua beleza com hora marcada.</b><small>Escolha o procedimento, o dia e um horário livre. Sem ligação e sem fila.</small></div>
+      <div class="mock" style="margin-top:1.4vh"><div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span> QR Code do agendamento</div>
+        <p style="padding:1.2vh .9vw;font-size:clamp(11px,1.05vw,14px);color:var(--muted)">Em Configurações o sistema gera o QR Code para imprimir (balcão, cartão, vitrine). Quem lê cai direto no agendamento e o sistema marca a origem "QR Code".</p></div>
+    </div>
+  </div>
+  <span class="foot">Formosita · Site e captação</span>
+</section>
+
+<!-- 7 AGENDAMENTO ONLINE -->
+<section class="slide">
+  <span class="kicker">Agendamento online do cliente</span>
+  <h2>O cliente agenda sozinho, a clínica confirma</h2>
+  <div class="row">
+    <div class="grid" style="flex:1.2">
+      <div class="card"><h3>Horários livres em tempo real</h3><p>O cliente escolhe procedimento e dia e vê só o que está disponível. Se o dia estiver cheio, entra na <b>lista de espera</b>.</p></div>
+      <div class="card"><h3>Sinal de reserva</h3><p>Percentual configurável, descontado do pagamento no dia. Se a clínica cadastrar a chave Pix, o cliente já recebe o <b>QR Code e o "copia e cola"</b> com o valor certo.</p></div>
+      <div class="card"><h3>Sinal para quem já faltou</h3><p>Ao agendar um cliente com falta no histórico, o sistema sugere o sinal especial (padrão 30%), mesmo que o sinal geral seja zero.</p></div>
+      <div class="card"><h3>Pedido vira agendamento</h3><p>A recepção vê o pedido em <b>Solicitações</b>, entra em contato (SMS, WhatsApp ou ligação) e confirma com 1 clique.</p></div>
+    </div>
+    <div class="mock" style="flex:1">
+      <div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span> Agendar consulta</div>
+      <p style="padding:1.2vh .9vw 0;font-size:clamp(11px,1.1vw,14px)"><b>Limpeza de pele</b> · sexta-feira</p>
+      <div class="slots"><span>09:00</span><span class="x">09:30</span><span>10:00</span><span class="s">10:30</span><span>11:00</span><span class="x">14:00</span><span>14:30</span><span>15:00</span><span class="x">15:30</span><span>16:00</span></div>
+      <p style="padding:0 .9vw 1.2vh;font-size:clamp(10px,.95vw,12.5px);color:var(--muted)">Riscados: já reservados. Ilustração.</p>
+    </div>
+  </div>
+  <span class="foot">Formosita · Agendamento</span>
+</section>
+
+<!-- 8 PORTAL -->
+<section class="slide">
+  <span class="kicker">Portal do cliente</span>
+  <h2>O cliente acompanha tudo, sem ver nada da clínica</h2>
+  <div class="grid g3">
+    <div class="card"><h3>Conta com Google ou e-mail</h3><p>Cadastro com celular e data de nascimento e aceite da Política de Privacidade.</p></div>
+    <div class="card"><h3>Agendamentos e histórico</h3><p>Próximos horários, o que já fez e remarcações refletidas na hora.</p></div>
+    <div class="card"><h3>Avisos da clínica</h3><p>Comunicados direcionados aos clientes, com contador do que é novo.</p></div>
+    <div class="card"><h3>Chat com a recepção</h3><p>Conversa em tempo real com a equipe, sem precisar ligar.</p></div>
+    <div class="card"><h3>Confirmar em 1 toque</h3><p>Pelo link do lembrete, sem nem entrar na conta.</p></div>
+    <div class="card"><h3>Meus dados (LGPD)</h3><p>Editar nome e celular, baixar uma cópia dos dados e pedir a exclusão.</p></div>
+  </div>
+  <p class="note">A liberação para a equipe é feita só pelo administrador: quem se cadastra como cliente nunca enxerga dados da clínica.</p>
+  <span class="foot">Formosita · Portal</span>
+</section>
+
+<!-- 9 AGENDA -->
+<section class="slide">
+  <span class="kicker">Agenda e dia a dia</span>
+  <h2>A rotina do dia, sem papel e sem confusão</h2>
+  <div class="grid g2">
+    <div class="card"><h3>Agenda por profissional</h3><p>Grade do dia com confirmar, concluir, cancelar e falta. Conflito de horário é bloqueado na gravação.</p></div>
+    <div class="card"><h3>Lista do dia</h3><p>No Início e na Agenda: para cada atendimento, <b>Veio</b> (abre a conclusão), <b>Faltou</b> (libera o horário, sem baixa de estoque) ou <b>Reagendar</b> (novo dia e horário livre, cliente e sinal mantidos).</p></div>
+    <div class="card"><h3>Lembrete com confirmação</h3><p>SMS 24h antes com link. A resposta do cliente é aplicada na agenda sozinha: confirmou, cancelou (horário liberado) ou pediu remarcar (equipe é avisada).</p></div>
+    <div class="card"><h3>SMS do dia para a equipe</h3><p>Cada profissional recebe a própria agenda; avisos do dia podem ir por SMS a todos. Automático por agendador ou em 1 clique.</p></div>
+    <div class="card"><h3>Chat de agendamento interno</h3><p>Assistente guiado que mostra os horários reservados do dia e os disponíveis para marcar rápido.</p></div>
+    <div class="card"><h3>Pacotes e sessões</h3><p>Ao agendar, se o cliente tem pacote do procedimento, basta usar uma sessão: o pagamento já foi feito na venda.</p></div>
+  </div>
+  <span class="foot">Formosita · Agenda</span>
+</section>
+
+<!-- 10 ESTOQUE -->
+<section class="slide">
+  <span class="kicker">Estoque integrado</span>
+  <h2>O estoque trabalha junto com os procedimentos</h2>
+  <div class="row">
+    <div class="grid" style="flex:1.3">
+      <div class="card"><h3>Baixa automática</h3><p>Cada procedimento cadastra os materiais que consome. Ao concluir o atendimento, o saldo baixa sozinho e o movimento fica registrado.</p></div>
+      <div class="card"><h3>Previsão de 30 dias</h3><p>Conta o que os atendimentos já marcados vão consumir e avisa o que <b>vai faltar</b> ou ficará no mínimo, com os procedimentos que usam cada produto.</p></div>
+      <div class="card"><h3>Validade, lote e código de barras</h3><p>Alerta 30 dias antes de vencer; leitura de código pela câmera para achar e cadastrar produtos (Chrome e Edge).</p></div>
+      <div class="card"><h3>Compra sugerida e Compras</h3><p>Um botão gera a solicitação do que falta. Em Compras: justificativa, aprovação do administrador e, no recebimento, entrada no estoque e despesa no financeiro.</p></div>
+    </div>
+    <div class="mock" style="flex:1">
+      <div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span> Estoque (ilustração)</div>
+      <div class="alert y"><b>Fique de olho no estoque</b><br>Máscara facial: os atendimentos dos próximos 30 dias vão usar 12 un; faltam 3 un.</div>
+      <div class="alert"><b>Validade</b><br>Sérum vitamina C (lote 482): vence em 12 dias.</div>
+      <p style="padding:0 .9vw 1.2vh"><span class="tag">Gerar compra sugerida</span></p>
+    </div>
+  </div>
+  <span class="foot">Formosita · Estoque e compras</span>
+</section>
+
+<!-- 11 PAGAMENTOS -->
+<section class="slide">
+  <span class="kicker">Pagamentos</span>
+  <h2>Pagamento registrado com comprovante e sem dúvida</h2>
+  <div class="grid g2">
+    <div class="card hl"><h3>Foto do recibo obrigatória</h3><p>Ao registrar um pagamento, a recepção tira a foto do recibo. O sistema <b>confere no próprio aparelho</b> se está nítida (foco, luz e resolução) e recusa foto borrada, escura ou pequena. O aviso na tela reforça que o valor precisa estar legível.</p></div>
+    <div class="card hl"><h3>Cartão de crédito: à vista ou parcelado?</h3><p>Se a forma for crédito, o sistema pergunta se foi parcelado, em quantas vezes (2 a 12) e o valor de cada parcela (editável, para casos com juros). O parcelamento aparece nos pagamentos, no financeiro e no CSV.</p></div>
+    <div class="card"><h3>Pagamento manual ou do atendimento</h3><p>Recepção e administração registram pagamentos avulsos (ex.: venda de produto) ou o saldo de um atendimento. Pagamento parcial mantém o restante em aberto.</p></div>
+    <div class="card"><h3>Sinal descontado</h3><p>O sinal entra no caixa ao ser recebido (com recibo) e é descontado do valor final do atendimento.</p></div>
+    <div class="card"><h3>A receber e recebidos</h3><p>Duas listas: o que falta receber (com dias de atraso) e o que já foi recebido, com o botão para ver a foto do recibo.</p></div>
+    <div class="card"><h3>Caixa do dia</h3><p>Abertura com troco, soma por forma de pagamento e fechamento conferindo o dinheiro da gaveta (sobra ou falta aparece na hora).</p></div>
+  </div>
+  <p class="note">Pix: o sistema gera o QR Code e o "copia e cola" com o valor; a baixa é feita pela equipe com o recibo (não há confirmação automática do banco).</p>
+  <span class="foot">Formosita · Pagamentos</span>
+</section>
+
+<!-- 12 INADIMPLENCIA -->
+<section class="slide dark">
+  <span class="kicker">O que o sistema pega</span>
+  <h2>Inadimplência: nenhum pagamento esquecido</h2>
+  <div class="row">
+    <div class="grid" style="flex:1.2">
+      <div class="card"><h3>1. Detecta sozinho</h3><p>Todo atendimento concluído sem pagamento registrado vira pendência. Se o dia já passou, é "em atraso".</p></div>
+      <div class="card"><h3>2. Avisa no sistema</h3><p>Item <b>Inadimplências</b> no menu lateral com contador, faixa vermelha no topo e a mensagem <b>"Falta o pagamento do dia 12/05 — verifique com a equipe"</b>.</p></div>
+      <div class="card"><h3>3. Avisa por SMS, automaticamente</h3><p>Uma vez por dia: administração, gerência, recepção e o profissional do atendimento recebem o aviso (pelo agendador diário e também quando um administrador abre o sistema).</p></div>
+      <div class="card"><h3>4. Resolve em poucos toques</h3><p>Avisar a equipe, cobrar o cliente por WhatsApp ou SMS com mensagem pronta e registrar o pagamento com recibo. Ao pagar, sai da lista e entra no caixa.</p></div>
+    </div>
+    <div class="mock" style="flex:1">
+      <div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span> Menu lateral (ilustração)</div>
+      <div class="side"><div>Início</div><div>Agenda</div><div>Pagamentos <span class="badge y">3</span></div><div class="on">Inadimplências <span class="badge">2</span></div><div>Financeiro</div></div>
+      <div class="alert"><b>Falta o pagamento do dia 12/05</b><br>Maria S. · Limpeza de pele · R$ 150,00 · 3 dias de atraso<br><b>Verifique com a equipe.</b></div>
+      <p style="padding:0 .9vw 1.2vh;font-size:clamp(10px,.95vw,12.5px);color:var(--muted)">SMS automático exige o provedor de SMS configurado; sem ele, os alertas dentro do sistema continuam funcionando.</p>
+    </div>
+  </div>
+  <span class="foot">Formosita · Inadimplência</span>
+</section>
+
+<!-- 13 DASH FINANCEIRO -->
+<section class="slide">
+  <span class="kicker">Dashboard financeiro</span>
+  <h2>O financeiro deixa de ser no escuro</h2>
+  <div class="row">
+    <div class="mock" style="flex:1.1">
+      <div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span> Financeiro · Painel (valores ilustrativos)</div>
+      <div class="kpis">
+        <div class="kpi"><small>Receita do mês</small><b class="ok">R$ 18.450</b></div>
+        <div class="kpi"><small>Despesas</small><b class="bad">R$ 7.320</b></div>
+        <div class="kpi"><small>Lucro</small><b>R$ 11.130</b></div>
+        <div class="kpi"><small>A receber</small><b class="warn">R$ 2.100</b></div>
+      </div>
+      <div class="bars"><i style="height:38%"></i><i style="height:46%"></i><i style="height:42%"></i><i style="height:55%"></i><i style="height:61%"></i><i style="height:52%"></i><i style="height:66%"></i><i style="height:71%"></i><i style="height:64%"></i><i style="height:78%"></i><i style="height:84%"></i><i class="cur" style="height:92%"></i></div>
+      <div class="ins">
+        <div class="g"><b>Meta batida!</b> A receita do mês passou da meta definida.</div>
+        <div class="g"><b>Melhor mês do ano</b> até agora.</div>
+        <div class="a"><b>Semana abaixo da anterior</b> em receita.</div>
+        <div class="r"><b>Perdas por falta</b> na semana e pagamentos em aberto.</div>
+      </div>
+    </div>
+    <div class="grid" style="flex:1">
+      <div class="card"><h3>Painel</h3><p>12 meses, receita por dia, formas de pagamento, despesas por categoria, ticket médio e taxa de faltas.</p></div>
+      <div class="card"><h3>Avisos de ganhos e perdas</h3><p>Mês superado, recorde, semana acima ou abaixo da anterior, perdas da semana, pagamentos em aberto e baixas de estoque. Aparecem também no Início.</p></div>
+      <div class="card"><h3>Lançamentos e comissões</h3><p>Receitas, despesas, contas a pagar e a receber, comissão por profissional e a aba de perdas e estoque.</p></div>
+      <div class="card"><h3>Meta e ranking no Início</h3><p>Barra de progresso da meta de receita do mês e ranking dos profissionais.</p></div>
+    </div>
+  </div>
+  <span class="foot">Formosita · Dashboard</span>
+</section>
+
+<!-- 14 FLUXO / CONTADOR -->
+<section class="slide">
+  <span class="kicker">Planejamento e fechamento</span>
+  <h2>Fluxo de caixa, caixa do dia e relatório do contador</h2>
+  <div class="grid g3">
+    <div class="card"><h3>Fluxo de caixa projetado</h3><p>Próximos 6 meses: parcelas do cartão que ainda vão cair (crédito liquidando 30 dias após cada parcela), contas a receber e contas a pagar, com o saldo previsto de cada mês.</p></div>
+    <div class="card"><h3>Caixa do dia</h3><p>Abre com o troco, mostra o recebido por forma de pagamento e, no fechamento, compara o dinheiro contado com o esperado.</p></div>
+    <div class="card"><h3>Relatório do contador</h3><p>DRE simples do mês (receitas e despesas por categoria, resultado, pendentes) em Excel (CSV) e em PDF, mais todos os lançamentos.</p></div>
+    <div class="card"><h3>Extrato de ganhos</h3><p>Atendimentos concluídos, valores e comissão por profissional e mês, para imprimir ou salvar em PDF.</p></div>
+    <div class="card"><h3>Exportação</h3><p>Lançamentos em CSV com forma de pagamento e parcelas; clientes em CSV.</p></div>
+    <div class="card"><h3>Foto do recibo no financeiro</h3><p>Cada lançamento com comprovante tem o ícone para abrir a foto do recibo.</p></div>
+  </div>
+  <p class="note">Premissa do fluxo de caixa: crédito liquida em D+30 por parcela; Pix, débito e dinheiro já entram no caixa na hora.</p>
+  <span class="foot">Formosita · Planejamento</span>
+</section>
+
+<!-- 15 EQUIPE -->
+<section class="slide">
+  <span class="kicker">Equipe, avisos e pendências</span>
+  <h2>A equipe alinhada e com rastro de quem viu o quê</h2>
+  <div class="grid g2">
+    <div class="card"><h3>Equipe e cargos</h3><p>Cadastro de profissional ou funcionário com cargo livre, acesso, celular e data de nascimento. Convite por link ou SMS com os dados já preenchidos; o administrador libera quem se cadastrou.</p></div>
+    <div class="card"><h3>Avisos por público</h3><p>O administrador escolhe se o aviso vai para a equipe, para os clientes ou para os dois, com prioridade, confirmação de leitura (quem já leu) e SMS opcional.</p></div>
+    <div class="card hl"><h3>Pendências com "Estou ciente"</h3><p>Cada pessoa tem o seu painel. Quem chega recebe alerta (faixa amarela e notificação). Ao abrir, grava "visualizou"; ao clicar em <b>Estou ciente</b>, grava a confirmação com data e hora, sem poder ser editada. Só o administrador envia, a menos que ele libere outras pessoas.</p></div>
+    <div class="card"><h3>Notificações</h3><p>Sino em tempo real e alerta do navegador para pendências, pedidos, estoque baixo, pagamentos e respostas de clientes.</p></div>
+  </div>
+  <span class="foot">Formosita · Equipe</span>
+</section>
+
+<!-- 16 RELACIONAMENTO -->
+<section class="slide">
+  <span class="kicker">Relacionamento e vendas</span>
+  <h2>Mais retorno de clientes e mais receita recorrente</h2>
+  <div class="grid g3">
+    <div class="card"><h3>Aniversariantes</h3><p>Lista do mês, com o destaque de hoje e mensagem de parabéns pronta por WhatsApp ou SMS. A data de nascimento é obrigatória no cadastro.</p></div>
+    <div class="card"><h3>Clientes sumidos</h3><p>Quem não volta há 60 ou 90 dias, com a data do último atendimento e mensagem de retorno pronta.</p></div>
+    <div class="card"><h3>Pacotes e sessões</h3><p>Pacotes à venda (ex.: 5 ou 10 sessões), venda com recibo, saldo por cliente, validade e uso da sessão ao agendar.</p></div>
+    <div class="card"><h3>Avaliação pós-atendimento</h3><p>Pedido por SMS com nota de 1 a 5 e comentário. Nota baixa gera alerta; avaliações autorizadas pelo cliente podem ser publicadas como depoimento no site.</p></div>
+    <div class="card"><h3>Como nos conheceu?</h3><p>Origem do cliente (Instagram, Google, indicação, QR Code...) para saber qual canal traz mais gente.</p></div>
+    <div class="card"><h3>Lista de espera</h3><p>Quem não achou horário entra na fila e a equipe avisa por SMS quando abrir uma vaga.</p></div>
+  </div>
+  <span class="foot">Formosita · Relacionamento</span>
+</section>
+
+<!-- 17 LGPD -->
+<section class="slide">
+  <span class="kicker">Segurança e LGPD</span>
+  <h2>Dados protegidos e com rastro de quem fez o quê</h2>
+  <div class="grid g3">
+    <div class="card"><h3>Acesso por nível, no banco</h3><p>As regras do banco de dados barram quem não deve ver (ex.: apoio não lê clientes; cliente só lê o que é dele). Não depende só da tela.</p></div>
+    <div class="card"><h3>Política de Privacidade</h3><p>Página pública com controlador, dados coletados, finalidades, bases legais, compartilhamento, direitos e como exercê-los. Link em todos os cadastros.</p></div>
+    <div class="card"><h3>Consentimento registrado</h3><p>O aceite é gravado junto com a versão da política (conta, ficha e pedido de agendamento).</p></div>
+    <div class="card"><h3>Direitos do titular</h3><p>No portal: baixar os dados e solicitar exclusão. Na administração: acompanhar os pedidos e marcar como atendidos.</p></div>
+    <div class="card"><h3>Auditoria</h3><p>Registro de quem alterou preço, mudou acesso da equipe, excluiu lançamento ou baixou backup. Ninguém edita nem apaga o registro.</p></div>
+    <div class="card"><h3>Backup</h3><p>Arquivo JSON com clientes, agenda, financeiro, estoque e equipe, para o administrador guardar em local seguro.</p></div>
+  </div>
+  <p class="note">O texto da política é um modelo de boas práticas e deve ser revisado por um profissional jurídico antes do uso comercial.</p>
+  <span class="foot">Formosita · Segurança</span>
+</section>
+
+<!-- 18 TECNOLOGIA -->
+<section class="slide">
+  <span class="kicker">Tecnologia</span>
+  <h2>Moderno, rápido e feito para qualquer aparelho</h2>
+  <div class="grid g2">
+    <div class="card"><h3>Base técnica</h3><ul><li>Next.js 16, React e TypeScript</li><li>Tailwind CSS 4 e componentes shadcn/ui</li><li>Firebase: login (e-mail e Google) e Realtime Database em tempo real</li><li>SMS por provedor (Twilio), opcional</li></ul></div>
+    <div class="card"><h3>PWA</h3><ul><li>Instala no celular, tablet e computador</li><li>Menu inferior no celular e lateral no computador</li><li>Tela offline e atalhos do aplicativo</li><li>Modo claro e escuro</li></ul></div>
+    <div class="card"><h3>Desempenho e segurança</h3><ul><li>Cabeçalhos de segurança e cache de ícones</li><li>Fontes com troca rápida e pré-conexão com o login</li><li>Sessão que dura (ou só na aba, se o usuário preferir)</li></ul></div>
+    <div class="card"><h3>Publicação</h3><ul><li>Hospedagem recomendada: Vercel (build pronto)</li><li>Agendador diário para SMS e lembretes</li><li>Domínio próprio e domínio autorizado no Firebase</li></ul></div>
+  </div>
+  <span class="foot">Formosita · Tecnologia</span>
+</section>
+
+<!-- 19 O QUE GOSTAM -->
+<section class="slide">
+  <span class="kicker">O que cada pessoa vai gostar</span>
+  <h2>Valor para quem dirige, quem atende e quem é atendido</h2>
+  <div class="grid g3">
+    <div class="card"><h3>Dona(o) e gestão</h3><ul><li>Vê o dinheiro entrando e saindo, com metas e avisos</li><li>Inadimplência e estoque avisados sem precisar procurar</li><li>Relatório pronto para o contador</li><li>Controle de quem acessa o quê, com auditoria</li></ul></div>
+    <div class="card"><h3>Recepção</h3><ul><li>Pedidos do site chegam organizados</li><li>Menos ligações: lembrete e confirmação automáticos</li><li>Pagamento com recibo e caixa do dia conferido</li><li>Mensagens prontas de cobrança e retorno</li></ul></div>
+    <div class="card"><h3>Profissionais</h3><ul><li>Agenda clara e lista do dia</li><li>Comissão e extrato de ganhos sempre à mão</li><li>Material do procedimento já previsto no estoque</li><li>Pendências com ciência registrada</li></ul></div>
+    <div class="card"><h3>Clientes</h3><ul><li>Agendam sozinhas, a qualquer hora, só com horários livres</li><li>Confirmam em 1 toque</li><li>Acompanham histórico e conversam com a clínica</li><li>Controlam os próprios dados</li></ul></div>
+    <div class="card"><h3>Equipe de apoio</h3><ul><li>Tela simples: avisos e pedido de material</li><li>Sem acesso a dados de clientes e finanças</li></ul></div>
+    <div class="card"><h3>Para a clínica crescer</h3><ul><li>Site e SEO trazendo novas clientes</li><li>Pacotes, avaliações e depoimentos</li><li>Aniversariantes e clientes sumidos para reativar</li></ul></div>
+  </div>
+  <span class="foot">Formosita · Benefícios</span>
+</section>
+
+<!-- 20 TRANSPARENCIA -->
+<section class="slide">
+  <span class="kicker">Transparência</span>
+  <h2>O que depende de configuração (para ninguém se surpreender)</h2>
+  <div class="grid g2">
+    <div class="card"><h3>SMS automático</h3><p>Precisa do provedor de SMS configurado e do celular da equipe cadastrado. Sem ele, os botões abrem o aplicativo de mensagens com o texto pronto e os alertas dentro do sistema seguem funcionando.</p></div>
+    <div class="card"><h3>WhatsApp</h3><p>Os botões abrem a conversa com a mensagem pronta (envio manual). Não é a integração oficial do WhatsApp Business.</p></div>
+    <div class="card"><h3>Pix</h3><p>Gera QR Code e "copia e cola" com o valor; a confirmação do pagamento é feita pela equipe com o recibo, não automaticamente pelo banco.</p></div>
+    <div class="card"><h3>Notificações com o app fechado</h3><p>Hoje o alerta funciona com o sistema aberto (sino e navegador). Notificação push com o app fechado é um próximo passo.</p></div>
+    <div class="card"><h3>Uma clínica por enquanto</h3><p>O sistema atende uma clínica. Vários estabelecimentos, com cobrança, seria uma evolução.</p></div>
+    <div class="card"><h3>Antes de divulgar bastante</h3><p>Publicar as regras do banco, ativar o login Google, definir o endereço do site e, para proteger o formulário público, ativar o Firebase App Check.</p></div>
+  </div>
+  <span class="foot">Formosita · Pontos de atenção</span>
+</section>
+
+<!-- 21 PROXIMOS PASSOS -->
+<section class="slide">
+  <span class="kicker">Para evoluir</span>
+  <h2>Ideias de próximos passos</h2>
+  <div class="grid g3">
+    <div class="card"><h3>WhatsApp oficial</h3><p>Lembretes e confirmações com botões, no canal que o cliente mais usa.</p></div>
+    <div class="card"><h3>Pix com baixa automática</h3><p>Integração com um provedor de pagamentos para confirmar o sinal sozinho.</p></div>
+    <div class="card"><h3>Notificação push</h3><p>Alertas com o aplicativo fechado para pendências, pedidos e chat.</p></div>
+    <div class="card"><h3>Anamnese digital</h3><p>Ficha de saúde, termo de consentimento assinado no celular e fotos de antes e depois, com acesso restrito ao profissional.</p></div>
+    <div class="card"><h3>Check-in na recepção</h3><p>QR Code ou botão "cheguei" no portal do cliente.</p></div>
+    <div class="card"><h3>Assistente com IA</h3><p>Agendar em linguagem natural e resumo diário em texto para o gestor (com cuidado com dados de saúde).</p></div>
+  </div>
+  <p class="note">Sugestões de evolução; não fazem parte do que já está implementado.</p>
+  <span class="foot">Formosita · Evolução</span>
+</section>
+
+<!-- 22 FIM -->
+<section class="slide end">
+  <span class="kicker">Obrigado</span>
+  <h1>Formosita<br>Centro de Estética</h1>
+  <p class="lead">R. Cesário Dau, 573 · Jardim Maria Rosa · Taboão da Serra - SP · 06763-080<br>Telefone: (11) 98533-2879</p>
+  <div class="chips"><span class="tag">Agende online</span><span class="tag">Acompanhe pelo portal</span><span class="tag">Fale com a clínica</span></div>
+  <p class="note">As telas desta apresentação são ilustrações representativas, com valores fictícios, feitas para explicar o funcionamento.</p>
+  <span class="foot">Formosita · Apresentação do sistema</span>
+</section>
+
+</main>
+
+<div class="controls" role="toolbar" aria-label="Navegação da apresentação">
+  <button id="prev" aria-label="Slide anterior">&larr;</button>
+  <span class="count" id="count">1 / 1</span>
+  <button id="next" aria-label="Próximo slide">&rarr;</button>
+  <button id="full">Tela cheia</button>
+  <button id="pdf">PDF</button>
+</div>
+
+<script>
+(function(){
+  var slides=[].slice.call(document.querySelectorAll('.slide'));
+  var count=document.getElementById('count'),bar=document.getElementById('bar'),i=0;
+  function show(n){
+    i=Math.max(0,Math.min(slides.length-1,n));
+    slides.forEach(function(s,k){s.classList.toggle('active',k===i)});
+    slides[i].scrollTop=0;
+    count.textContent=(i+1)+' / '+slides.length;
+    bar.style.width=((i+1)/slides.length*100)+'%';
+    try{history.replaceState(null,'','#'+(i+1))}catch(e){}
+  }
+  var start=parseInt((location.hash||'').slice(1),10);
+  show(isNaN(start)?0:start-1);
+  document.getElementById('prev').onclick=function(){show(i-1)};
+  document.getElementById('next').onclick=function(){show(i+1)};
+  document.getElementById('pdf').onclick=function(){window.print()};
+  function toggleFull(){
+    if(document.fullscreenElement){document.exitFullscreen()}
+    else if(document.documentElement.requestFullscreen){document.documentElement.requestFullscreen()}
+  }
+  document.getElementById('full').onclick=toggleFull;
+  document.addEventListener('keydown',function(e){
+    var k=e.key;
+    if(k==='ArrowRight'||k==='PageDown'||k===' '||k==='Enter'){e.preventDefault();show(i+1)}
+    else if(k==='ArrowLeft'||k==='PageUp'||k==='Backspace'){e.preventDefault();show(i-1)}
+    else if(k==='Home'){show(0)}
+    else if(k==='End'){show(slides.length-1)}
+    else if(k==='f'||k==='F'){toggleFull()}
+  });
+  var x0=null;
+  document.addEventListener('touchstart',function(e){x0=e.touches[0].clientX},{passive:true});
+  document.addEventListener('touchend',function(e){
+    if(x0===null)return;var dx=e.changedTouches[0].clientX-x0;x0=null;
+    if(Math.abs(dx)>60){show(dx<0?i+1:i-1)}
+  },{passive:true});
+})();
+</script>
+</body>
+</html>

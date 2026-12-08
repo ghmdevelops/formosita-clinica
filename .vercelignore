@@ -1,0 +1,10 @@
+# Nunca enviar para a Vercel: dependencias e builds locais (a Vercel instala e compila sozinha),
+# segredos locais (as variaveis ficam no painel da Vercel) e arquivos de trabalho.
+node_modules
+.next
+.next-check
+.env
+.env.*
+!.env.example
+*.log
+docs
