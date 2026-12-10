@@ -19,7 +19,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useSession } from "@/components/auth-provider";
-import { parseMoney } from "@/lib/format";
+import { formatPhone, parseMoney } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 export function PageHeader({
@@ -329,4 +329,23 @@ export function ReleaseOnly({ children }: { children: React.ReactNode }) {
     );
   }
   return <>{children}</>;
+}
+
+/** Campo de telefone com mascara automatica "(11) 98183-5197". Aceita as mesmas propriedades do Input (value/onChange). */
+export function PhoneInput({ onChange, value, ...props }: React.ComponentProps<typeof Input>) {
+  return (
+    <Input
+      type="tel"
+      inputMode="tel"
+      autoComplete="tel"
+      placeholder="(11) 90000-0000"
+      maxLength={20}
+      {...props}
+      value={typeof value === "string" ? formatPhone(value) : value}
+      onChange={(event) => {
+        event.target.value = formatPhone(event.target.value);
+        onChange?.(event);
+      }}
+    />
+  );
 }

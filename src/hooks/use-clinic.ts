@@ -7,6 +7,7 @@ import { useList } from "@/hooks/use-realtime";
 import { isUnpaid } from "@/lib/finance";
 import { toISODate, todayISO } from "@/lib/format";
 import { attends, hasFullAccess } from "@/lib/types";
+import type { Resource, TimeOff } from "@/lib/agenda-rules";
 import type { Appointment, Client, Member, Procedure, Product } from "@/lib/types";
 
 const byName = <T extends { name: string }>(items: T[]) =>
@@ -56,9 +57,9 @@ export function useDayAppointments(date: string | null) {
 }
 
 /** Atendimentos entre duas datas (inclusive), "yyyy-MM-dd". */
-export function useAppointmentsBetween(start: string, end: string) {
+export function useAppointmentsBetween(start: string, end: string, enabled = true) {
   const { base } = useSession();
-  return useList<Appointment>(`${base}/appointments`, { orderBy: "date", startAt: start, endAt: end });
+  return useList<Appointment>(enabled ? `${base}/appointments` : null, { orderBy: "date", startAt: start, endAt: end });
 }
 
 /**
@@ -77,4 +78,18 @@ export function useUnpaidAppointments(enabled = true) {
     const unpaid = data.filter(isUnpaid).sort((a, b) => `${a.date}${a.start}`.localeCompare(`${b.date}${b.start}`));
     return { unpaid, overdue: unpaid.filter((item) => item.date < range.today), loading, today: range.today };
   }, [data, loading, range.today]);
+}
+
+/** Bloqueios de agenda (folgas, almoco, ferias, bloqueios pontuais). */
+export function useTimeOff() {
+  const { base } = useSession();
+  const { data, loading } = useList<TimeOff>(`${base}/timeOff`);
+  return { timeOff: data, loading };
+}
+
+/** Salas e equipamentos. */
+export function useResources() {
+  const { base } = useSession();
+  const { data, loading } = useList<Resource>(`${base}/resources`);
+  return { resources: useMemo(() => byName(data), [data]), loading };
 }

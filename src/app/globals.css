@@ -17,7 +17,7 @@
   --secondary: oklch(0.96 0.015 350);
   --secondary-foreground: oklch(0.3 0.06 350);
   --muted: oklch(0.965 0.008 350);
-  --muted-foreground: oklch(0.5 0.03 340);
+  --muted-foreground: oklch(0.45 0.03 340);
   --accent: oklch(0.95 0.025 350);
   --accent-foreground: oklch(0.3 0.06 350);
   --destructive: oklch(0.577 0.245 27.325);
@@ -45,14 +45,15 @@
   --secondary: oklch(0.27 0.02 340);
   --secondary-foreground: oklch(0.96 0.008 350);
   --muted: oklch(0.26 0.018 340);
-  --muted-foreground: oklch(0.72 0.02 340);
+  /* Texto secundario (descricoes, "ja cadastrado"): contraste acima de 7:1 sobre o card escuro. */
+  --muted-foreground: oklch(0.8 0.02 340);
   --accent: oklch(0.29 0.03 345);
   --accent-foreground: oklch(0.96 0.008 350);
   --destructive: oklch(0.704 0.191 22.216);
   --success: oklch(0.74 0.15 160);
   --warning: oklch(0.8 0.14 75);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
+  --border: oklch(1 0 0 / 14%);
+  --input: oklch(1 0 0 / 20%);
   --ring: oklch(0.6 0.12 355);
   --chart-1: oklch(0.72 0.14 165);
   --chart-2: oklch(0.7 0.18 10);

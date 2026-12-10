@@ -3,6 +3,7 @@
 import { onAuthStateChanged, type User } from "firebase/auth";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { useValue } from "@/hooks/use-realtime";
+import { setAuditActor } from "@/lib/actions";
 import { firebase } from "@/lib/firebase";
 import type { Clinic, Member, Role, UserProfile } from "@/lib/types";
 
@@ -70,6 +71,11 @@ export interface Session {
 const SessionContext = createContext<Session | null>(null);
 
 export function SessionProvider({ session, children }: { session: Session; children: React.ReactNode }) {
+  // A trilha de auditoria automatica (saveItem/patchItem/removeItem) precisa saber quem esta agindo.
+  useEffect(() => {
+    setAuditActor(session);
+    return () => setAuditActor(null);
+  }, [session]);
   return <SessionContext.Provider value={session}>{children}</SessionContext.Provider>;
 }
 

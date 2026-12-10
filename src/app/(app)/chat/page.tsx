@@ -6,10 +6,12 @@ import Link from "next/link";
 import { useEffect, useReducer, useRef, useState } from "react";
 import { useSession } from "@/components/auth-provider";
 import { PageHeader, Spinner } from "@/components/shared";
+import { ProcedurePicker } from "@/components/chat/procedure-picker";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { useClients, useDayAppointments, useMembers, useProcedures } from "@/hooks/use-clinic";
+import { useClients, useDayAppointments, useMembers, useProcedures, useTimeOff } from "@/hooks/use-clinic";
+import { resourceBusy, timeOffRanges } from "@/lib/agenda-rules";
 import { createAppointment, createClient, SlotTakenError } from "@/lib/actions";
 import { errorMessage } from "@/lib/firebase";
 import { formatDate, formatDateLong, formatMoney, nowTime, toISODate, todayISO } from "@/lib/format";
@@ -123,6 +125,7 @@ export default function ChatPage() {
   const [today] = useState(todayISO);
   const bottom = useRef<HTMLDivElement>(null);
   const { appointments, loading: loadingDay } = useDayAppointments(step === "time" ? (draft.date ?? null) : null);
+  const { timeOff } = useTimeOff();
 
   useEffect(() => {
     bottom.current?.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -133,7 +136,11 @@ export default function ChatPage() {
 
   /** Disponibilidade ao vivo: se alguem reservar enquanto o chat esta aberto, os horarios somem na hora. */
   const availability = candidates.map((member) => {
-    const busy = mergeRanges(busyRanges(appointments, member.id));
+    const busy = mergeRanges([
+      ...busyRanges(appointments, member.id),
+      ...timeOffRanges(timeOff, member.id, draft.date ?? today),
+      ...resourceBusy(appointments, draft.procedure?.resourceIds),
+    ]);
     const starts = draft.procedure
       ? availableStarts({
           open: clinic.openTime,
@@ -362,12 +369,7 @@ export default function ChatPage() {
           )}
 
           <div className="flex flex-wrap gap-2 pt-1">
-            {step === "procedure" &&
-              activeProcedures.map((item) => (
-                <Chip key={item.id} onClick={() => pickProcedure(item)}>
-                  {item.name} · {item.durationMin} min
-                </Chip>
-              ))}
+            {step === "procedure" && activeProcedures.length > 0 && <ProcedurePicker procedures={activeProcedures} query={text} onPick={pickProcedure} />}
             {step === "procedure" && activeProcedures.length === 0 && (
               <p className="text-sm text-muted-foreground">
                 Nenhum procedimento cadastrado ainda.{" "}

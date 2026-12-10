@@ -1,7 +1,7 @@
 "use client";
 
-import { Copy } from "lucide-react";
-import { BookingQrCard } from "@/components/booking-qr-card";
+import { BookingLinkBlock } from "@/components/booking-qr-card";
+import { Hint } from "@/components/hint";
 import { InstallAppButton } from "@/components/install-app-button";
 import { PrivacyAdminCard } from "@/components/privacy-admin-card";
 import { useState } from "react";
@@ -14,9 +14,9 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { patchItem } from "@/lib/actions";
+import { DEFAULT_CREDIT_DAYS, DEFAULT_DEBIT_DAYS } from "@/lib/finance";
 import { errorMessage } from "@/lib/firebase";
 import { LOCK_MINUTES, toMinutes } from "@/lib/schedule";
-import { appOrigin } from "@/lib/sms-client";
 import { cn } from "@/lib/utils";
 
 const WEEK_DAYS = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
@@ -38,6 +38,16 @@ function SettingsContent() {
     pixName: clinic.pixName ?? "",
     pixCity: clinic.pixCity ?? "",
   });
+  const [fees, setFees] = useState({
+    debito: String(clinic.cardFees?.debito ?? ""),
+    credito1: String(clinic.cardFees?.credito1 ?? ""),
+    credito2a6: String(clinic.cardFees?.credito2a6 ?? ""),
+    credito7a12: String(clinic.cardFees?.credito7a12 ?? ""),
+    debitDays: String(clinic.cardDebitDays ?? DEFAULT_DEBIT_DAYS),
+    creditDays: String(clinic.cardCreditDays ?? DEFAULT_CREDIT_DAYS),
+  });
+  const pct = (text: string) => Math.min(30, Math.max(0, Number(text.replace(",", ".")) || 0));
+  const days = (text: string, fallback: number) => Math.min(60, Math.max(0, Math.round(Number(text) || fallback)));
   const [pending, setPending] = useState(false);
   const set = (patch: Partial<typeof form>) => setForm((prev) => ({ ...prev, ...patch }));
 
@@ -71,6 +81,9 @@ function SettingsContent() {
         pixKey: form.pixKey.trim() || null,
         pixName: form.pixName.trim() || null,
         pixCity: form.pixCity.trim() || null,
+        cardFees: { debito: pct(fees.debito), credito1: pct(fees.credito1), credito2a6: pct(fees.credito2a6), credito7a12: pct(fees.credito7a12) },
+        cardDebitDays: days(fees.debitDays, DEFAULT_DEBIT_DAYS),
+        cardCreditDays: days(fees.creditDays, DEFAULT_CREDIT_DAYS) || DEFAULT_CREDIT_DAYS,
       });
       toast.success("Configurações salvas.");
     } catch (error) {
@@ -180,8 +193,8 @@ function SettingsContent() {
               <div className="grid gap-3 rounded-lg border p-3">
                 <p className="text-sm font-medium">Pix para cobrar sinal e saldo (opcional)</p>
                 <p className="text-xs text-muted-foreground">
-                  Com a chave preenchida, o sistema gera o QR Code e o “copia e cola” com o valor certo, no agendamento online e nos atendimentos. O dinheiro cai direto
-                  na sua conta. Telefone: use +55 e o número (ex.: +5511985332879).
+                  O sistema gera o QR Code e o “copia e cola” com o valor certo.
+                  <Hint>Aparece no agendamento online e nos atendimentos, e o dinheiro cai direto na sua conta. Se a chave for o telefone, use +55 e o número (ex.: +5511985332879).</Hint>
                 </p>
                 <div className="grid gap-3 sm:grid-cols-3">
                   <Field label="Chave Pix">{(id) => <Input id={id} value={form.pixKey} onChange={(e) => set({ pixKey: e.target.value })} />}</Field>
@@ -193,31 +206,36 @@ function SettingsContent() {
                   </Field>
                 </div>
               </div>
-              {form.publicBooking && (
-                <div className="grid gap-2 rounded-lg border bg-muted/40 p-3 text-sm">
-                  <p className="font-medium">Link da página de agendamento</p>
-                  <code className="rounded bg-background px-2 py-1 text-xs break-all">/agendar</code>
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() =>
-                        navigator.clipboard.writeText(`${appOrigin()}/agendar`).then(
-                          () => toast.success("Link copiado. Divulgue no Instagram, WhatsApp e site."),
-                          () => toast.error("Não foi possível copiar."),
-                        )
-                      }
-                    >
-                      <Copy /> Copiar link completo
-                    </Button>
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    É o mesmo endereço da aba “Agendar consulta” da tela de login. A página mostra os procedimentos e profissionais ativos e é atualizada
-                    enquanto um administrador está com o sistema aberto.
-                  </p>
+              <div className="grid gap-3 rounded-lg border p-3">
+                <p className="text-sm font-medium">Maquininha de cartão (taxas e prazos)</p>
+                <p className="text-xs text-muted-foreground">
+                  Informe as taxas do contrato com a operadora.
+                  <Hint>Cada recebimento no cartão passa a gravar a taxa: o lucro do Financeiro sai líquido e o fluxo de caixa mostra quando e quanto cai de verdade. Vale para os pagamentos registrados daqui em diante.</Hint>
+                </p>
+                <div className="grid gap-3 sm:grid-cols-4">
+                  {(
+                    [
+                      ["debito", "Débito (%)"],
+                      ["credito1", "Crédito à vista (%)"],
+                      ["credito2a6", "Crédito 2 a 6x (%)"],
+                      ["credito7a12", "Crédito 7 a 12x (%)"],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <Field key={key} label={label}>
+                      {(id) => <Input id={id} inputMode="decimal" placeholder="0" value={fees[key]} onChange={(e) => setFees((prev) => ({ ...prev, [key]: e.target.value }))} />}
+                    </Field>
+                  ))}
                 </div>
-              )}
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field label="Débito cai em (dias)" hint="Normalmente 1 (D+1).">
+                    {(id) => <Input id={id} inputMode="numeric" value={fees.debitDays} onChange={(e) => setFees((prev) => ({ ...prev, debitDays: e.target.value }))} />}
+                  </Field>
+                  <Field label="Cada parcela do crédito cai a cada (dias)" hint="Normalmente 30. Use 1 se você antecipa os recebíveis.">
+                    {(id) => <Input id={id} inputMode="numeric" value={fees.creditDays} onChange={(e) => setFees((prev) => ({ ...prev, creditDays: e.target.value }))} />}
+                  </Field>
+                </div>
+              </div>
+              {form.publicBooking && <BookingLinkBlock />}
             </div>
           </CardContent>
           <CardFooter className="justify-end">
@@ -225,8 +243,6 @@ function SettingsContent() {
           </CardFooter>
         </Card>
       </form>
-
-      <BookingQrCard />
 
       <PrivacyAdminCard />
 

@@ -29,7 +29,20 @@ function ConfirmForm({ clinicId, token }: { clinicId: string; token: string }) {
     setPending(choice);
     setError("");
     try {
-      await update(ref(firebase().db, `clinics/${clinicId}/confirmLinks/${token}`), { response: { choice, at: serverTimestamp() }, status: "respondido" });
+      // O servidor aplica na agenda na hora. Sem servidor configurado (501) ou fora do ar, grava so a resposta e a
+      // equipe aplica quando abrir o sistema.
+      const response = await fetch("/api/confirm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ clinicId, token, choice }),
+      }).catch(() => null);
+      if (response && !response.ok && response.status !== 501 && response.status < 500) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new Error(body.error ?? "Não foi possível registrar a resposta.");
+      }
+      if (!response?.ok) {
+        await update(ref(firebase().db, `clinics/${clinicId}/confirmLinks/${token}`), { response: { choice, at: serverTimestamp() }, status: "respondido" });
+      }
       setDone(choice);
     } catch (cause) {
       setError(errorMessage(cause));

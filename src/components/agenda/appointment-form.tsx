@@ -4,18 +4,22 @@ import { AlertTriangle } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { useSession } from "@/components/auth-provider";
-import { Field, MoneyInput, SubmitButton } from "@/components/shared";
+import { DuplicateWarning, useDuplicateMatches } from "@/components/clients/duplicate-warning";
+import { SearchSelect } from "@/components/search-select";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Field, MoneyInput, PhoneInput, SubmitButton } from "@/components/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DialogFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { useClients, useDayAppointments, useMembers, useProcedures, useProducts } from "@/hooks/use-clinic";
+import { useClients, useDayAppointments, useMembers, useProcedures, useProducts, useTimeOff } from "@/hooks/use-clinic";
+import { resourceBusy, seriesDates, timeOffRanges } from "@/lib/agenda-rules";
 import { useList } from "@/hooks/use-realtime";
 import { createAppointment, createClient } from "@/lib/actions";
 import { errorMessage } from "@/lib/firebase";
-import { formatMoney, todayISO } from "@/lib/format";
+import { formatMoney, formatPhone, todayISO } from "@/lib/format";
 import { availableStarts, busyRanges, mergeRanges } from "@/lib/schedule";
 import { samePhone } from "@/lib/sms";
 import { Switch } from "@/components/ui/switch";
@@ -32,6 +36,12 @@ export interface AppointmentDraft {
   notes?: string;
   /** Pedido da pagina publica que esta sendo transformado em agendamento (dados do cliente ja preenchidos). */
   request?: { id: string; name: string; phone: string; clientUid?: string; depositAmount?: number; source?: string };
+  /** Cliente ja escolhido (ex.: vindo de um orcamento aprovado). Sem `id`, abre o cadastro de cliente novo ja preenchido. */
+  client?: { id?: string; name: string; phone?: string };
+  /** Sinal sugerido (centavos). */
+  deposit?: number;
+  /** Orcamento aprovado que esta sendo agendado: o item (e o orcamento, se for o ultimo) e marcado como agendado. */
+  quote?: { token: string; procedureId: string; last: boolean };
 }
 
 export function AppointmentForm({ draft, onDone }: { draft: AppointmentDraft; onDone: () => void }) {
@@ -42,22 +52,26 @@ export function AppointmentForm({ draft, onDone }: { draft: AppointmentDraft; on
   const { products } = useProducts();
   const { professionals } = useMembers();
   const [form, setForm] = useState({
-    clientId: "",
-    newName: request?.name ?? "",
-    newPhone: request?.phone ?? "",
+    clientId: draft.client?.id ?? (draft.client ? NEW_CLIENT : ""),
+    newName: request?.name ?? draft.client?.name ?? "",
+    newPhone: request?.phone ?? draft.client?.phone ?? "",
     newBirth: "",
     procedureId: draft.procedureId ?? "",
     professionalId: draft.professionalId ?? "",
     date: draft.date,
     start: draft.start ?? "",
     notes: draft.notes ?? "",
+    otherPerson: false,
   });
-  const [deposit, setDeposit] = useState(request?.depositAmount ?? 0);
+  const duplicates = useDuplicateMatches(form.newName, form.newPhone);
+  const [deposit, setDeposit] = useState(request?.depositAmount ?? draft.deposit ?? 0);
   const [depositKey, setDepositKey] = useState(0);
   const [usePackage, setUsePackage] = useState(false);
+  const [repeat, setRepeat] = useState({ every: 0, count: 4 });
   const [now] = useState(Date.now);
   const [pending, setPending] = useState(false);
   const { appointments } = useDayAppointments(form.date || null);
+  const { timeOff } = useTimeOff();
 
   const set = (patch: Partial<typeof form>) => setForm((prev) => ({ ...prev, ...patch }));
   const procedure = procedures.find((item) => item.id === form.procedureId);
@@ -84,7 +98,14 @@ export function AppointmentForm({ draft, onDone }: { draft: AppointmentDraft; on
   const depositPct = noShows > 0 ? Math.max(basePct, session.clinic.noShowDepositPct ?? 30) : basePct;
   const suggestedDeposit = procedure && depositPct > 0 ? Math.round((procedure.price * depositPct) / 100) : 0;
 
-  const busy = professional ? mergeRanges(busyRanges(appointments, professional.id)) : [];
+  const busy = professional
+    ? mergeRanges([
+        ...busyRanges(appointments, professional.id),
+        ...timeOffRanges(timeOff, professional.id, form.date),
+        ...resourceBusy(appointments, procedure?.resourceIds),
+      ])
+    : [];
+  const blocks = professional ? timeOffRanges(timeOff, professional.id, form.date) : [];
   const starts =
     professional && procedure
       ? availableStarts({
@@ -104,6 +125,10 @@ export function AppointmentForm({ draft, onDone }: { draft: AppointmentDraft; on
       toast.error("Escolha procedimento, profissional e horário.");
       return;
     }
+    if (clientId === NEW_CLIENT && duplicates.strong && !form.otherPerson) {
+      toast.error("Já existe uma ficha com este telefone. Use a ficha existente ou marque “É outra pessoa”.");
+      return;
+    }
     setPending(true);
     try {
       const client =
@@ -111,7 +136,7 @@ export function AppointmentForm({ draft, onDone }: { draft: AppointmentDraft; on
           ? await createClient(session, form.newName.trim(), form.newPhone.trim(), request?.clientUid, { birthDate: form.newBirth, source: request?.source })
           : clients.find((item) => item.id === clientId);
       if (!client) throw new Error("Selecione o cliente.");
-      await createAppointment(session, {
+      const firstId = await createAppointment(session, {
         date: form.date,
         start,
         client,
@@ -122,8 +147,23 @@ export function AppointmentForm({ draft, onDone }: { draft: AppointmentDraft; on
         packageId: usePackage && usablePackage ? usablePackage.id : undefined,
         requestId: request?.id,
         requestClientUid: request?.clientUid,
+        quote: draft.quote,
       });
-      toast.success(`Agendado: ${procedure.name} às ${start}`);
+      if (repeat.every > 0) {
+        // Sessoes seguintes: mesmo horario e profissional. O que estiver ocupado ou bloqueado e pulado e informado.
+        const skipped: string[] = [];
+        let created = 1;
+        for (const date of seriesDates(form.date, repeat.every, repeat.count)) {
+          try {
+            await createAppointment(session, { date, start, client, procedure, professional, notes: form.notes.trim(), seriesId: firstId });
+            created++;
+          } catch {
+            skipped.push(date.split("-").reverse().slice(0, 2).join("/"));
+          }
+        }
+        if (skipped.length) toast.warning(`Série: ${created} de ${repeat.count} sessões agendadas. Ocupado/bloqueado em ${skipped.join(", ")}: agende esses dias manualmente.`, { duration: 10000 });
+        else toast.success(`Série agendada: ${created} sessões de ${procedure.name} às ${start}.`);
+      } else toast.success(`Agendado: ${procedure.name} às ${start}`);
       onDone();
     } catch (error) {
       toast.error(errorMessage(error));
@@ -135,19 +175,16 @@ export function AppointmentForm({ draft, onDone }: { draft: AppointmentDraft; on
     <form onSubmit={submit} className="grid gap-4">
       <Field label="Cliente">
         {(id) => (
-          <Select value={clientId} onValueChange={(value) => set({ clientId: value })} required>
-            <SelectTrigger id={id} className="w-full">
-              <SelectValue placeholder="Selecione o cliente" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={NEW_CLIENT}>+ Novo cliente</SelectItem>
-              {clients.map((client) => (
-                <SelectItem key={client.id} value={client.id}>
-                  {client.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <SearchSelect
+            id={id}
+            value={clientId}
+            onChange={(value) => set({ clientId: value })}
+            placeholder="Buscar cliente por nome ou telefone"
+            searchPlaceholder="Digite o nome ou o telefone"
+            emptyText="Nenhum cliente encontrado. Use “+ Novo cliente”."
+            pinned={[{ value: NEW_CLIENT, label: "+ Novo cliente" }]}
+            options={clients.map((client) => ({ value: client.id, label: client.name, hint: formatPhone(client.phone) }))}
+          />
         )}
       </Field>
       {clientId === NEW_CLIENT && (
@@ -157,7 +194,7 @@ export function AppointmentForm({ draft, onDone }: { draft: AppointmentDraft; on
           </Field>
           <Field label="Telefone / WhatsApp">
             {(id) => (
-              <Input id={id} type="tel" required value={form.newPhone} onChange={(e) => set({ newPhone: e.target.value })} />
+              <PhoneInput id={id} required value={form.newPhone} onChange={(e) => set({ newPhone: e.target.value })} />
             )}
           </Field>
           <Field label="Data de nascimento">
@@ -165,6 +202,14 @@ export function AppointmentForm({ draft, onDone }: { draft: AppointmentDraft; on
               <Input id={id} type="date" required max={todayISO()} value={form.newBirth} onChange={(e) => set({ newBirth: e.target.value })} />
             )}
           </Field>
+          <div className="grid gap-2 sm:col-span-2">
+            <DuplicateWarning matches={duplicates.matches} onUse={(existing) => set({ clientId: existing.id })} />
+            {duplicates.strong && (
+              <label className="flex items-center gap-2 text-sm">
+                <Checkbox checked={form.otherPerson} onCheckedChange={(value) => set({ otherPerson: value === true })} />É outra pessoa (cadastrar mesmo assim)
+              </label>
+            )}
+          </div>
         </div>
       )}
 
@@ -224,18 +269,14 @@ export function AppointmentForm({ draft, onDone }: { draft: AppointmentDraft; on
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Profissional">
           {(id) => (
-            <Select value={form.professionalId} onValueChange={(professionalId) => set({ professionalId })} required>
-              <SelectTrigger id={id} className="w-full">
-                <SelectValue placeholder="Selecione" />
-              </SelectTrigger>
-              <SelectContent>
-                {professionals.map((member) => (
-                  <SelectItem key={member.id} value={member.id}>
-                    {member.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <SearchSelect
+              id={id}
+              value={form.professionalId}
+              onChange={(professionalId) => set({ professionalId })}
+              placeholder="Selecione"
+              searchPlaceholder="Buscar profissional"
+              options={professionals.map((member) => ({ value: member.id, label: member.name, hint: member.jobTitle }))}
+            />
           )}
         </Field>
         <Field label="Data">
@@ -256,6 +297,14 @@ export function AppointmentForm({ draft, onDone }: { draft: AppointmentDraft; on
                 </Badge>
               ))}
             </div>
+          )}
+          {blocks.length > 0 && (
+            <p className="text-xs text-muted-foreground">
+              Bloqueios: {blocks.map((item) => (item.start === "00:00" ? `${item.label} (dia inteiro)` : `${item.label} ${item.start}–${item.end}`)).join(" · ")}
+            </p>
+          )}
+          {(procedure?.resourceIds?.length ?? 0) > 0 && (
+            <p className="text-xs text-muted-foreground">Este procedimento usa sala/equipamento: horários em que eles já estão em uso também ficam de fora.</p>
           )}
         </div>
       )}
@@ -330,6 +379,43 @@ export function AppointmentForm({ draft, onDone }: { draft: AppointmentDraft; on
       <Field label="Observações (opcional)">
         {(id) => <Textarea id={id} rows={2} value={form.notes} onChange={(e) => set({ notes: e.target.value })} />}
       </Field>
+
+      <div className="grid gap-3 rounded-lg border p-3 sm:grid-cols-2">
+        <Field label="Repetir (sessões em série)" hint="Mesmo horário e profissional. Sinal e pacote valem só para a primeira.">
+          {(id) => (
+            <Select value={String(repeat.every)} onValueChange={(value) => setRepeat((prev) => ({ ...prev, every: Number(value) }))}>
+              <SelectTrigger id={id} className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="0">Não repetir</SelectItem>
+                <SelectItem value="1">Toda semana</SelectItem>
+                <SelectItem value="2">A cada 2 semanas</SelectItem>
+                <SelectItem value="3">A cada 3 semanas</SelectItem>
+                <SelectItem value="4">A cada 4 semanas</SelectItem>
+              </SelectContent>
+            </Select>
+          )}
+        </Field>
+        {repeat.every > 0 && (
+          <Field label="Total de sessões" hint={`Até ${seriesDates(form.date, repeat.every, repeat.count).at(-1)?.split("-").reverse().join("/") ?? "—"}.`}>
+            {(id) => (
+              <Select value={String(repeat.count)} onValueChange={(value) => setRepeat((prev) => ({ ...prev, count: Number(value) }))}>
+                <SelectTrigger id={id} className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {Array.from({ length: 11 }, (_, i) => i + 2).map((count) => (
+                    <SelectItem key={count} value={String(count)}>
+                      {count} sessões
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
+          </Field>
+        )}
+      </div>
 
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onDone}>

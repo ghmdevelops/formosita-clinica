@@ -11,7 +11,6 @@ import {
   Download,
   Plus,
   Scale,
-  Trash2,
   Wallet,
 } from "lucide-react";
 import Link from "next/link";
@@ -20,7 +19,6 @@ import { toast } from "sonner";
 import { useSession } from "@/components/auth-provider";
 import {
   AdminOnly,
-  ConfirmDialog,
   EmptyState,
   Field,
   LoadingBlock,
@@ -37,18 +35,20 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AccountantReport } from "@/components/finance/accountant-report";
+import { ReverseButton } from "@/components/finance/reverse-button";
 import { CashFlowProjection } from "@/components/finance/cashflow";
 import { ReceiptButton } from "@/components/payments/receipt-picker";
 import { FinanceLosses } from "@/components/finance/losses";
 import { FinanceOverview } from "@/components/finance/overview";
+import { ProcedureProfitability } from "@/components/finance/profitability";
 import { InsightsList } from "@/components/finance/insights";
 import { useAppointmentsBetween } from "@/hooks/use-clinic";
 import { useFinanceData } from "@/hooks/use-finance";
 import { useList } from "@/hooks/use-realtime";
-import { logAudit, patchItem, removeItem, saveItem } from "@/lib/actions";
+import { patchItem, saveItem } from "@/lib/actions";
 import { amountRemaining, earningsByProfessional, summarize } from "@/lib/finance";
 import { errorMessage } from "@/lib/firebase";
-import { downloadCsv, formatDate, formatInstallments, formatMoney, monthLabel, monthRange, shiftMonth, todayISO } from "@/lib/format";
+import { downloadCsv, formatDate, formatDateTime, formatInstallments, formatMoney, monthLabel, monthRange, shiftMonth, todayISO } from "@/lib/format";
 import {
   PAYMENT_LABEL,
   type PaymentMethod,
@@ -257,6 +257,7 @@ function FinanceContent() {
           icon={Scale}
           tone={summary.profit >= 0 ? "success" : "destructive"}
         />
+        {summary.fees > 0 && <StatCard title="Taxas de cartão" value={formatMoney(summary.fees)} hint="Já descontadas do lucro" icon={CreditCard} tone="destructive" />}
         <StatCard title="A receber" value={formatMoney(summary.receivable)} icon={Clock} tone="warning" />
         <StatCard title="A pagar" value={formatMoney(summary.payable)} icon={Clock} tone="warning" />
       </div>
@@ -266,6 +267,7 @@ function FinanceContent() {
           <TabsTrigger value="painel">Painel</TabsTrigger>
           <TabsTrigger value="lancamentos">Lançamentos</TabsTrigger>
           <TabsTrigger value="comissoes">Comissões e ganhos</TabsTrigger>
+          <TabsTrigger value="rentabilidade">Rentabilidade</TabsTrigger>
           <TabsTrigger value="fluxo">Fluxo de caixa</TabsTrigger>
           <TabsTrigger value="perdas">Perdas e estoque</TabsTrigger>
         </TabsList>
@@ -281,6 +283,10 @@ function FinanceContent() {
               monthAppointments={appointments.data}
             />
           )}
+        </TabsContent>
+
+        <TabsContent value="rentabilidade">
+          <ProcedureProfitability />
         </TabsContent>
 
         <TabsContent value="fluxo">
@@ -339,7 +345,17 @@ function FinanceContent() {
                               {item.type === "receita" ? "A receber" : "A pagar"}
                             </Badge>
                           )}
+                          {item.status === "estornado" && (
+                            <Badge variant="outline" className="border-destructive/40 bg-destructive/10">
+                              {item.type === "receita" ? "Estornado" : "Cancelada"}
+                            </Badge>
+                          )}
                         </span>
+                        {item.reversal && (
+                          <span className="block text-xs text-muted-foreground">
+                            {item.reversal.byName}, {formatDateTime(item.reversal.at)}: {item.reversal.reason}
+                          </span>
+                        )}
                       </TableCell>
                       <TableCell className="hidden md:table-cell">
                         {item.method ? PAYMENT_LABEL[item.method] : "—"}
@@ -351,6 +367,7 @@ function FinanceContent() {
                         className={cn(
                           "text-right font-medium whitespace-nowrap tabular-nums",
                           item.type === "receita" ? "text-success" : "text-destructive",
+                          item.status === "estornado" && "text-muted-foreground line-through",
                         )}
                       >
                         {item.type === "receita" ? "+" : "−"} {formatMoney(item.amount)}
@@ -367,25 +384,7 @@ function FinanceContent() {
                               <Check /> <span className="hidden sm:inline">Quitar</span>
                             </Button>
                           )}
-                          <ConfirmDialog
-                            trigger={
-                              <Button variant="ghost" size="icon-sm" aria-label="Excluir lançamento">
-                                <Trash2 />
-                              </Button>
-                            }
-                            title="Excluir lançamento?"
-                            description="O valor deixa de contar nos totais. Estoque e agenda não são alterados."
-                            confirmLabel="Excluir"
-                            destructive
-                            onConfirm={() =>
-                              act(
-                                removeItem(`${base}/transactions/${item.id}`).then(() =>
-                                  logAudit(session, { action: "Excluiu lançamento", target: item.description, detail: `${item.type} ${formatMoney(item.amount)} em ${formatDate(item.date)}` }),
-                                ),
-                                "Lançamento excluído.",
-                              )
-                            }
-                          />
+                          {item.status !== "estornado" && <ReverseButton transaction={item} />}
                         </div>
                       </TableCell>
                     </TableRow>

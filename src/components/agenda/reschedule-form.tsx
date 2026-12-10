@@ -9,7 +9,8 @@ import { Button } from "@/components/ui/button";
 import { DialogFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { useDayAppointments, useMembers } from "@/hooks/use-clinic";
+import { useDayAppointments, useMembers, useTimeOff } from "@/hooks/use-clinic";
+import { resourceBusy, timeOffRanges } from "@/lib/agenda-rules";
 import { rescheduleAppointment } from "@/lib/actions";
 import { errorMessage } from "@/lib/firebase";
 import { formatDateLong, nowTime, todayISO } from "@/lib/format";
@@ -32,6 +33,7 @@ export function RescheduleForm({
   const [form, setForm] = useState({ date: appointment.date, professionalId: appointment.professionalId, start: "" });
   const [pending, setPending] = useState(false);
   const { appointments } = useDayAppointments(form.date || null);
+  const { timeOff } = useTimeOff();
 
   const options = professionals.map((member) => ({ id: member.id, name: member.name }));
   if (!options.some((item) => item.id === appointment.professionalId)) {
@@ -42,7 +44,11 @@ export function RescheduleForm({
   const duration = toMinutes(appointment.end) - toMinutes(appointment.start);
   // O proprio atendimento nao conta como ocupado: ele pode ser movido para um horario que se sobrepoe ao antigo.
   const others = appointments.filter((item) => item.id !== appointment.id);
-  const busy = mergeRanges(busyRanges(others, form.professionalId));
+  const busy = mergeRanges([
+    ...busyRanges(others, form.professionalId),
+    ...timeOffRanges(timeOff, form.professionalId, form.date),
+    ...resourceBusy(appointments, appointment.resourceIds, appointment.id),
+  ]);
   const starts = form.date
     ? availableStarts({
         open: session.clinic.openTime,

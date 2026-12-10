@@ -1,7 +1,7 @@
 "use client";
 
 import { addDays } from "date-fns";
-import { AlertTriangle, ArrowDownUp, Boxes, Package, Pencil, Plus, Trash2, Wallet } from "lucide-react";
+import { AlertTriangle, ArrowDownUp, Boxes, Package, Pencil, Plus, Search, Trash2, Wallet } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -26,9 +26,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { BarcodeScanButton } from "@/components/barcode-scan-button";
+import { CatalogImport } from "@/components/catalog-import";
 import { useAppointmentsBetween, useMembers, useProcedures, useProducts } from "@/hooks/use-clinic";
 import { useList } from "@/hooks/use-realtime";
 import { createPurchase, moveStock, patchItem, removeItem, saveItem } from "@/lib/actions";
+import { PRODUCT_CATEGORIES, STOCK_UNITS, catalogKey } from "@/lib/catalog";
 import { errorMessage } from "@/lib/firebase";
 import { formatDate, formatDateTime, formatMoney, toISODate, todayISO } from "@/lib/format";
 import { daysToExpiry, EXPIRY_WARNING_DAYS, stockForecast, type StockForecastRow } from "@/lib/stock";
@@ -62,6 +64,7 @@ function ProductForm({ product, onDone }: { product: WithId<Product> | null; onD
     minQuantity: String(product?.minQuantity ?? 0),
     cost: product?.cost ?? 0,
     supplier: product?.supplier ?? "",
+    category: product?.category ?? "",
     barcode: product?.barcode ?? "",
     lot: product?.lot ?? "",
     expiryDate: product?.expiryDate ?? "",
@@ -80,13 +83,14 @@ function ProductForm({ product, onDone }: { product: WithId<Product> | null; onD
         cost: form.cost,
       };
       const supplier = form.supplier.trim();
-      const extras = { barcode: form.barcode.trim(), lot: form.lot.trim(), expiryDate: form.expiryDate };
+      const extras = { barcode: form.barcode.trim(), lot: form.lot.trim(), expiryDate: form.expiryDate, category: form.category.trim() };
       // O saldo de um produto existente so muda por movimentacao: a edicao usa update() e nao toca em `quantity`.
       if (product) {
         await patchItem(`${base}/products/${product.id}`, {
           ...details,
           supplier: supplier || null,
           barcode: extras.barcode || null,
+          category: extras.category || null,
           lot: extras.lot || null,
           expiryDate: extras.expiryDate || null,
         });
@@ -95,6 +99,7 @@ function ProductForm({ product, onDone }: { product: WithId<Product> | null; onD
           ...details,
           supplier,
           ...(extras.barcode ? { barcode: extras.barcode } : {}),
+          ...(extras.category ? { category: extras.category } : {}),
           ...(extras.lot ? { lot: extras.lot } : {}),
           ...(extras.expiryDate ? { expiryDate: extras.expiryDate } : {}),
           quantity: toNumber(form.quantity) || 0,
@@ -110,7 +115,7 @@ function ProductForm({ product, onDone }: { product: WithId<Product> | null; onD
 
   async function remove() {
     if (!product) return;
-    await removeItem(`${base}/products/${product.id}`).then(
+    await removeItem(`${base}/products/${product.id}`, product.name).then(
       () => toast.success("Produto excluído."),
       (error) => toast.error(errorMessage(error)),
     );
@@ -124,7 +129,7 @@ function ProductForm({ product, onDone }: { product: WithId<Product> | null; onD
       </Field>
       <div className="grid grid-cols-2 gap-4">
         <Field label="Unidade" hint="un, ml, frasco, caixa...">
-          {(id) => <Input id={id} required value={form.unit} onChange={(e) => set({ unit: e.target.value })} />}
+          {(id) => <Input id={id} required list="unidades-estoque" value={form.unit} onChange={(e) => set({ unit: e.target.value })} />}
         </Field>
         <Field label="Custo unitário">{(id) => <MoneyInput id={id} value={form.cost} onChange={(cost) => set({ cost })} />}</Field>
         {!product && (
@@ -136,9 +141,24 @@ function ProductForm({ product, onDone }: { product: WithId<Product> | null; onD
           {(id) => <Input id={id} inputMode="decimal" value={form.minQuantity} onChange={(e) => set({ minQuantity: e.target.value })} />}
         </Field>
       </div>
-      <Field label="Fornecedor (opcional)">
-        {(id) => <Input id={id} value={form.supplier} onChange={(e) => set({ supplier: e.target.value })} />}
-      </Field>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Categoria" hint="Agrupa e filtra o estoque (ex.: Facial, Descartáveis e EPI).">
+          {(id) => <Input id={id} list="categorias-estoque" maxLength={60} value={form.category} onChange={(e) => set({ category: e.target.value })} />}
+        </Field>
+        <Field label="Fornecedor (opcional)">
+          {(id) => <Input id={id} value={form.supplier} onChange={(e) => set({ supplier: e.target.value })} />}
+        </Field>
+      </div>
+      <datalist id="unidades-estoque">
+        {STOCK_UNITS.map((unit) => (
+          <option key={unit} value={unit} />
+        ))}
+      </datalist>
+      <datalist id="categorias-estoque">
+        {PRODUCT_CATEGORIES.map((category) => (
+          <option key={category} value={category} />
+        ))}
+      </datalist>
       <div className="grid grid-cols-2 gap-4">
         <Field label="Lote (opcional)">{(id) => <Input id={id} maxLength={40} value={form.lot} onChange={(e) => set({ lot: e.target.value })} />}</Field>
         <Field label="Validade (opcional)" hint="Avisamos 30 dias antes de vencer.">
@@ -305,6 +325,8 @@ export default function StockPage() {
   const { products, loading } = useProducts();
   const { procedures } = useProcedures();
   const [suggesting, setSuggesting] = useState(false);
+  const [query, setQuery] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState("todas");
   const [editing, setEditing] = useState<WithId<Product> | "new" | null>(null);
   const [movingId, setMovingId] = useState<string | null>(null);
   const [range] = useState(() => ({ start: todayISO(), end: toISODate(addDays(new Date(), FORECAST_DAYS)) }));
@@ -319,6 +341,13 @@ export default function StockPage() {
   const forecastByProduct = new Map(forecast.map((row) => [row.product.id, row]));
   const atRisk = forecast.filter((row) => row.level !== "ok");
   const shortages = forecast.filter((row) => row.level === "falta").length;
+  const categories = [...new Set(products.map((product) => product.category).filter((value): value is string => !!value))].sort((a, b) => a.localeCompare(b, "pt-BR"));
+  const needle = catalogKey(query);
+  const visible = products.filter(
+    (product) =>
+      (categoryFilter === "todas" || (categoryFilter === "sem" ? !product.category : product.category === categoryFilter)) &&
+      (!needle || catalogKey(`${product.name} ${product.category ?? ""} ${product.supplier ?? ""} ${product.barcode ?? ""}`).includes(needle)),
+  );
   const expiring = products
     .map((product) => ({ product, days: daysToExpiry(product.expiryDate, range.start) }))
     .flatMap((row) => (row.days !== null && row.days <= EXPIRY_WARNING_DAYS ? [{ product: row.product, days: row.days }] : []))
@@ -364,6 +393,7 @@ export default function StockPage() {
     <>
       <PageHeader title="Estoque" description="Os materiais dos procedimentos saem daqui automaticamente a cada atendimento concluído.">
         <BarcodeScanButton onScan={findByBarcode} label="Achar por código" />
+        {isAdmin && <CatalogImport label="Itens comuns de clínica" />}
         {isAdmin && (
           <Button onClick={() => setEditing("new")}>
             <Plus /> Novo produto
@@ -440,8 +470,46 @@ export default function StockPage() {
           {loading ? (
             <LoadingBlock />
           ) : products.length === 0 ? (
-            <EmptyState icon={Package} title="Estoque vazio" description="Cadastre os produtos e materiais usados nos procedimentos." />
+            <EmptyState
+              icon={Package}
+              title="Estoque vazio"
+              description={
+                isAdmin
+                  ? "Cadastre os produtos ou use “Itens comuns de clínica” para começar com uma lista pronta (descartáveis, injetáveis, facial, corporal, limpeza...)."
+                  : "Peça à administração para cadastrar os produtos."
+              }
+            />
           ) : (
+            <div className="grid gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative min-w-48 flex-1 sm:max-w-sm">
+                  <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    className="pl-8"
+                    placeholder="Buscar produto, categoria, fornecedor ou código"
+                    aria-label="Buscar no estoque"
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                  />
+                </div>
+                <Select value={categoryFilter} onValueChange={setCategoryFilter}>
+                  <SelectTrigger className="w-52" aria-label="Filtrar por categoria">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="todas">Todas as categorias</SelectItem>
+                    {categories.map((category) => (
+                      <SelectItem key={category} value={category}>
+                        {category}
+                      </SelectItem>
+                    ))}
+                    <SelectItem value="sem">Sem categoria</SelectItem>
+                  </SelectContent>
+                </Select>
+                <span className="text-sm text-muted-foreground">
+                  {visible.length} de {products.length}
+                </span>
+              </div>
             <div className="rounded-xl border bg-card">
               <Table>
                 <TableHeader>
@@ -456,12 +524,13 @@ export default function StockPage() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {products.map((product) => {
+                  {visible.map((product) => {
                     const row = forecastByProduct.get(product.id);
                     return (
                     <TableRow key={product.id}>
                       <TableCell>
                         <span className="font-medium">{product.name}</span>
+                        {product.category && <span className="block text-xs text-muted-foreground">{product.category}</span>}
                         {product.supplier && <span className="block text-xs text-muted-foreground">{product.supplier}</span>}
                         {product.expiryDate && (
                           <span className="block text-xs text-muted-foreground">
@@ -516,6 +585,8 @@ export default function StockPage() {
                   })}
                 </TableBody>
               </Table>
+              {visible.length === 0 && <p className="p-6 text-center text-sm text-muted-foreground">Nenhum produto encontrado com esse filtro.</p>}
+            </div>
             </div>
           )}
         </TabsContent>

@@ -3,7 +3,7 @@
 import { ref, set } from "firebase/database";
 import { useEffect, useRef } from "react";
 import { useSession } from "@/components/auth-provider";
-import { useMembers, useProcedures } from "@/hooks/use-clinic";
+import { useMembers, useProcedures, useTimeOff } from "@/hooks/use-clinic";
 import { useValue } from "@/hooks/use-realtime";
 import { firebase } from "@/lib/firebase";
 import type { PublicBooking } from "@/lib/types";
@@ -17,6 +17,7 @@ export function PublicBookingSync() {
   const { clinicId, clinic } = useSession();
   const { procedures, loading: loadingProcedures } = useProcedures();
   const { professionals, loading: loadingMembers } = useMembers();
+  const { timeOff, loading: loadingTimeOff } = useTimeOff();
   const defaultClinic = useValue<string>("defaultClinic");
   const lastWritten = useRef("");
 
@@ -33,7 +34,8 @@ export function PublicBookingSync() {
   }, [clinicId, clinic.publicBooking, defaultClinic.data, defaultClinic.loading]);
 
   useEffect(() => {
-    if (loadingProcedures || loadingMembers) return;
+    if (loadingProcedures || loadingMembers || loadingTimeOff) return;
+    const today = new Date().toISOString().slice(0, 10);
     const enabled = clinic.publicBooking === true;
     const snapshot: PublicBooking = {
       enabled,
@@ -50,12 +52,25 @@ export function PublicBookingSync() {
             .filter((item) => item.active)
             .map((item) => [
               item.id,
-              { name: item.name, category: item.category, durationMin: item.durationMin, price: item.price, ...(item.description ? { description: item.description } : {}) },
+              {
+                name: item.name,
+                category: item.category,
+                durationMin: item.durationMin,
+                price: item.price,
+                ...(item.description ? { description: item.description } : {}),
+                ...(item.resourceIds?.length ? { resourceIds: item.resourceIds } : {}),
+                ...(item.photoUrl ? { photoUrl: item.photoUrl } : {}),
+                ...(item.beforeAfterUrl ? { beforeAfterUrl: item.beforeAfterUrl } : {}),
+              },
             ]),
         ),
         professionals: Object.fromEntries(
           professionals.map((item) => [item.id, { name: item.name, ...(item.jobTitle ? { jobTitle: item.jobTitle } : {}) }]),
         ),
+        // Bloqueios que ainda valem, sem o motivo (interno).
+        timeOff: timeOff
+          .filter((item) => !item.endDate || item.endDate >= today)
+          .map(({ professionalId, startDate, endDate, start, end, weekdays }) => ({ professionalId, startDate, endDate, start, end, weekdays })),
       }),
     };
     // JSON descarta campos `undefined`, que o Realtime Database nao aceita.
@@ -66,7 +81,7 @@ export function PublicBookingSync() {
       lastWritten.current = "";
       console.warn("Não foi possível atualizar a página pública de agendamento", error);
     });
-  }, [clinicId, clinic, procedures, professionals, loadingProcedures, loadingMembers]);
+  }, [clinicId, clinic, procedures, professionals, timeOff, loadingProcedures, loadingMembers, loadingTimeOff]);
 
   return null;
 }

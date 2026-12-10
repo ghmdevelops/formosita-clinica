@@ -1,20 +1,22 @@
 "use client";
 
 import { Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { StatusBadge } from "@/components/agenda/appointment-details";
 import { useSession } from "@/components/auth-provider";
-import { ConfirmDialog, Field, LoadingBlock, SubmitButton } from "@/components/shared";
+import { ConfirmDialog, Field, LoadingBlock, PhoneInput, SubmitButton } from "@/components/shared";
+import { DuplicateWarning, useDuplicateMatches } from "@/components/clients/duplicate-warning";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { DialogFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useList } from "@/hooks/use-realtime";
-import { patchItem, removeItem, saveItem } from "@/lib/actions";
+import { logFichaAccess, patchItem, removeItem, saveItem } from "@/lib/actions";
 import { errorMessage } from "@/lib/firebase";
-import { formatDate, formatMoney } from "@/lib/format";
+import { formatDate, formatMoney, formatPhone } from "@/lib/format";
 import { SOURCE_OPTIONS, type Appointment, type Client, type WithId } from "@/lib/types";
 
 function ClientHistory({ clientId }: { clientId: string }) {
@@ -49,23 +51,35 @@ export function ClientForm({
   initial,
   intakeToken,
   onDone,
+  onOpenExisting,
 }: {
   client: WithId<Client> | null;
   initial?: Partial<Client>;
   intakeToken?: string;
   onDone: () => void;
+  /** Se informado, o aviso de cadastro repetido ganha o botao "Usar esta ficha". */
+  onOpenExisting?: (client: WithId<Client>) => void;
 }) {
-  const { base, isAdmin } = useSession();
+  const session = useSession();
+  const { base, isAdmin } = session;
   const source = client ?? initial;
+  // Quem abriu a ficha de quem fica no registro de acessos (visivel ao administrador).
+  useEffect(() => {
+    if (client) logFichaAccess(session, client);
+    // So na abertura de cada ficha.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [client?.id]);
   const [form, setForm] = useState({
     name: source?.name ?? "",
-    phone: source?.phone ?? "",
+    phone: formatPhone(source?.phone ?? ""),
     email: source?.email ?? "",
     birthDate: source?.birthDate ?? "",
     source: source?.source ?? "",
     notes: source?.notes ?? "",
   });
   const [pending, setPending] = useState(false);
+  const [otherPerson, setOtherPerson] = useState(false);
+  const { matches, strong } = useDuplicateMatches(form.name, form.phone, client?.id);
   const bind = (key: keyof typeof form) => ({
     value: form[key],
     onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
@@ -74,6 +88,7 @@ export function ClientForm({
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
+    if (strong && !otherPerson) return void toast.error("Já existe uma ficha com este telefone. Abra a ficha existente ou marque “É outra pessoa”.");
     setPending(true);
     try {
       // `uid` (conta do portal) precisa ser preservado: o save sobrescreve o registro inteiro.
@@ -95,7 +110,7 @@ export function ClientForm({
 
   async function remove() {
     if (!client) return;
-    await removeItem(`${base}/clients/${client.id}`).then(
+    await removeItem(`${base}/clients/${client.id}`, client.name).then(
       () => toast.success("Cliente excluído."),
       (error) => toast.error(errorMessage(error)),
     );
@@ -106,7 +121,7 @@ export function ClientForm({
     <form onSubmit={submit} className="grid gap-4">
       <Field label="Nome completo">{(id) => <Input id={id} required {...bind("name")} />}</Field>
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Telefone / WhatsApp">{(id) => <Input id={id} type="tel" required {...bind("phone")} />}</Field>
+        <Field label="Telefone / WhatsApp">{(id) => <PhoneInput id={id} required {...bind("phone")} />}</Field>
         <Field label="Data de nascimento">{(id) => <Input id={id} type="date" required max={new Date().toISOString().slice(0, 10)} {...bind("birthDate")} />}</Field>
       </div>
       <div className="grid gap-4 sm:grid-cols-2">
@@ -128,6 +143,12 @@ export function ClientForm({
           )}
         </Field>
       </div>
+      <DuplicateWarning matches={matches} onUse={onOpenExisting} />
+      {strong && (
+        <label className="flex items-center gap-2 text-sm">
+          <Checkbox checked={otherPerson} onCheckedChange={(value) => setOtherPerson(value === true)} />É outra pessoa (cadastrar mesmo assim, ex.: familiar que usa o mesmo telefone)
+        </label>
+      )}
       <Field label="Observações" hint="Alergias, preferências, restrições...">
         {(id) => <Textarea id={id} rows={3} {...bind("notes")} />}
       </Field>

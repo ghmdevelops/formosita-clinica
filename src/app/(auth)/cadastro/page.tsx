@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { useAuth } from "@/components/auth-provider";
-import { AuthHeader, Field, LoadingBlock, PasswordInput, SubmitButton } from "@/components/shared";
+import { AuthHeader, Field, LoadingBlock, PasswordInput, PhoneInput, SubmitButton } from "@/components/shared";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -86,7 +86,7 @@ function RegisterForm() {
           {(id) => <Input id={id} type="date" autoComplete="bday" required className="h-11" {...field("birthDate")} />}
         </Field>
         <Field label="Celular" hint="Usado para receber a agenda do dia e os avisos por SMS.">
-          {(id) => <Input id={id} type="tel" autoComplete="tel" placeholder="(11) 90000-0000" className="h-11" {...field("phone")} />}
+          {(id) => <PhoneInput id={id} className="h-11" {...field("phone")} />}
         </Field>
         {!completing && (
           <>

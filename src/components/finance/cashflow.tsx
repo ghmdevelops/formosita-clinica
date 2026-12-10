@@ -1,18 +1,26 @@
 "use client";
 
 import { CalendarClock, CreditCard } from "lucide-react";
+import { useSession } from "@/components/auth-provider";
 import { useMemo } from "react";
 import { LoadingBlock } from "@/components/shared";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useFinanceData } from "@/hooks/use-finance";
-import { projectCashFlow } from "@/lib/finance";
+import { DEFAULT_CREDIT_DAYS, DEFAULT_DEBIT_DAYS, projectCashFlow } from "@/lib/finance";
 import { formatMoney, monthLabel } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 /** Fluxo de caixa projetado: parcelas do cartao que ainda vao cair + contas a receber - contas a pagar, mes a mes. */
 export function CashFlowProjection() {
   const finance = useFinanceData();
-  const rows = useMemo(() => projectCashFlow(finance.transactions, finance.unpaid, finance.today, 6), [finance.transactions, finance.unpaid, finance.today]);
+  const { clinic } = useSession();
+  const debitDays = clinic.cardDebitDays ?? DEFAULT_DEBIT_DAYS;
+  const creditDays = clinic.cardCreditDays ?? DEFAULT_CREDIT_DAYS;
+  const rows = useMemo(
+    () => projectCashFlow(finance.transactions, finance.unpaid, finance.today, 6, { debitDays, creditDays }),
+    [finance.transactions, finance.unpaid, finance.today, debitDays, creditDays],
+  );
+  const hasFees = Object.values(clinic.cardFees ?? {}).some((value) => (value ?? 0) > 0);
   if (finance.loading) return <LoadingBlock />;
   const peak = Math.max(...rows.flatMap((row) => [row.cardIn + row.receivable, row.payable]), 1);
   const cardTotal = rows.reduce((sum, row) => sum + row.cardIn, 0);
@@ -22,10 +30,12 @@ export function CashFlowProjection() {
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
-            <CreditCard className="size-5" /> A cair do cartão de crédito
+            <CreditCard className="size-5" /> A cair da maquininha
           </CardTitle>
           <CardDescription>
-            Premissa: o crédito cai 30 dias depois de cada parcela. Pix, débito e dinheiro já entraram no caixa. Os valores vêm das parcelas que a equipe registra em Pagamentos.
+            Cada parcela do crédito cai a cada {creditDays} dia(s) e o débito em D+{debitDays}; pix e dinheiro já entraram no caixa.{" "}
+            {hasFees ? "Valores líquidos, já sem a taxa da maquininha." : "Sem taxas cadastradas: valores brutos (informe as taxas em Configurações)."} Prazos e taxas
+            ficam em Configurações.
           </CardDescription>
         </CardHeader>
         <CardContent>

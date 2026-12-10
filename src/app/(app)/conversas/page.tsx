@@ -7,7 +7,7 @@ import { ChatPanel } from "@/components/chat-panel";
 import { EmptyState, LoadingBlock, PageHeader } from "@/components/shared";
 import { Button } from "@/components/ui/button";
 import { useList } from "@/hooks/use-realtime";
-import { formatDateTime } from "@/lib/format";
+import { formatDateTime, formatPhone } from "@/lib/format";
 import { toE164BR } from "@/lib/sms";
 import type { Account, ChatThread } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -71,7 +71,7 @@ export default function ConversationsPage() {
                   </Button>
                   <div className="min-w-0 flex-1">
                     <p className="truncate font-medium">{selected.clientName}</p>
-                    {account?.phone && <p className="text-xs text-muted-foreground">{account.phone}</p>}
+                    {account?.phone && <p className="text-xs text-muted-foreground">{formatPhone(account.phone)}</p>}
                   </div>
                   {account?.phone && (
                     <Button variant="outline" size="sm" asChild>

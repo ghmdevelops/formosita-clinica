@@ -5,7 +5,7 @@ import { CircleAlert, CircleCheck } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
-import { AuthHeader, Field, LoadingBlock, SubmitButton } from "@/components/shared";
+import { AuthHeader, Field, LoadingBlock, PhoneInput, SubmitButton } from "@/components/shared";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -103,7 +103,7 @@ function IntakeForm({ clinicId, token }: { clinicId: string; token: string }) {
       </Field>
       <Field label="Celular (WhatsApp)">
         {(id) => (
-          <Input id={id} type="tel" autoComplete="tel" required maxLength={20} className="h-11" value={phone} onChange={(e) => setTyped({ ...typed, phone: e.target.value })} />
+          <PhoneInput id={id} required className="h-11" value={phone} onChange={(e) => setTyped({ ...typed, phone: e.target.value })} />
         )}
       </Field>
       <Field label="E-mail">

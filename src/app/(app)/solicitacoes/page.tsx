@@ -16,7 +16,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useList } from "@/hooks/use-realtime";
 import { updateBookingRequest } from "@/lib/actions";
 import { errorMessage } from "@/lib/firebase";
-import { formatDateLong, formatDateTime, formatMoney } from "@/lib/format";
+import { formatDateLong, formatDateTime, formatMoney, formatPhone } from "@/lib/format";
 import { bookingReplyMessage, toE164BR } from "@/lib/sms";
 import { sendSingleSms, smsLink } from "@/lib/sms-client";
 import { BOOKING_STATUS_LABEL, type BookingRequest, type BookingStatus, type WithId } from "@/lib/types";
@@ -61,7 +61,7 @@ function ReplyMenu({ request }: { request: WithId<BookingRequest> }) {
           onSelect={() =>
             reply(async () => {
               const outcome = await sendSingleSms(session, "cliente", request.phone, text);
-              toast.success(outcome === "enviado" ? "SMS enviado." : "Abrimos o app de mensagens com o texto pronto.");
+              toast.success(outcome === "enviado" ? "SMS enviado." : "Sem SMS automático ativado: abrimos o WhatsApp com a mensagem pronta (e copiamos o texto). É só enviar.");
             })
           }
         >
@@ -159,7 +159,7 @@ export default function RequestsPage() {
                 {request.notes && <p className="whitespace-pre-line text-muted-foreground">“{request.notes}”</p>}
                 <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
                   <a className="inline-flex items-center gap-1 hover:text-foreground" href={`tel:${toE164BR(request.phone) ?? request.phone}`}>
-                    <Phone className="size-3.5" /> {request.phone}
+                    <Phone className="size-3.5" /> {formatPhone(request.phone)}
                   </a>
                   {request.email && (
                     <a className="inline-flex items-center gap-1 hover:text-foreground" href={`mailto:${request.email}`}>

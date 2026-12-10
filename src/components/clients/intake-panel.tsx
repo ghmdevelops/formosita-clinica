@@ -5,7 +5,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { useSession } from "@/components/auth-provider";
 import { ClientForm } from "@/components/clients/client-form";
-import { ConfirmDialog, Field, Spinner } from "@/components/shared";
+import { ConfirmDialog, Field, PhoneInput, Spinner } from "@/components/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -44,7 +44,7 @@ export function IntakeSendDialog({ open, onOpenChange }: { open: boolean; onOpen
         toast.success("Link copiado. Cole no WhatsApp ou onde preferir.");
       } else {
         const outcome = await sendSingleSms(session, "cliente", form.phone, intakeMessage(session.clinic.name, form.name, url));
-        toast.success(outcome === "enviado" ? `SMS enviado para ${form.name.split(" ")[0]}.` : "Abrimos o app de mensagens com o texto pronto. É só enviar.");
+        toast.success(outcome === "enviado" ? `SMS enviado para ${form.name.split(" ")[0]}.` : "Sem SMS automático ativado: abrimos o WhatsApp com a mensagem pronta (e copiamos o texto). É só enviar.");
       }
       setForm({ name: "", phone: "", email: "" });
       onOpenChange(false);
@@ -65,7 +65,7 @@ export function IntakeSendDialog({ open, onOpenChange }: { open: boolean; onOpen
         </DialogHeader>
         <div className="grid gap-4">
           <Field label="Nome">{(id) => <Input id={id} autoComplete="off" {...bind("name")} />}</Field>
-          <Field label="Celular">{(id) => <Input id={id} type="tel" placeholder="(11) 90000-0000" {...bind("phone")} />}</Field>
+          <Field label="Celular">{(id) => <PhoneInput id={id} {...bind("phone")} />}</Field>
           <Field label="E-mail (opcional)">{(id) => <Input id={id} type="email" {...bind("email")} />}</Field>
         </div>
         <DialogFooter>
@@ -104,7 +104,7 @@ export function IntakePanel() {
     try {
       const url = intakeUrl(appOrigin(), session.clinicId, link.id);
       const outcome = await sendSingleSms(session, "cliente", link.phone, intakeMessage(session.clinic.name, link.name, url));
-      toast.success(outcome === "enviado" ? "SMS reenviado." : "Abrimos o app de mensagens com o texto pronto.");
+      toast.success(outcome === "enviado" ? "SMS reenviado." : "Sem SMS automático ativado: abrimos o WhatsApp com a mensagem pronta (e copiamos o texto). É só enviar.");
     } catch (error) {
       toast.error(errorMessage(error));
     }

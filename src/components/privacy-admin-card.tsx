@@ -1,20 +1,21 @@
 "use client";
 
 import { serverTimestamp } from "firebase/database";
-import { Check, DatabaseBackup, ShieldCheck } from "lucide-react";
+import { Check, DatabaseBackup, ShieldCheck, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
 import { useSession } from "@/components/auth-provider";
-import { Spinner } from "@/components/shared";
+import { Hint } from "@/components/hint";
+import { ConfirmDialog, Spinner } from "@/components/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useList } from "@/hooks/use-realtime";
-import { exportBackup, logAudit, patchItem } from "@/lib/actions";
-import { errorMessage } from "@/lib/firebase";
+import { eraseClientData, exportBackup, logAudit, patchItem } from "@/lib/actions";
+import { errorMessage, firebase } from "@/lib/firebase";
 import { downloadJson, formatDateTime, todayISO } from "@/lib/format";
-import type { PrivacyRequest } from "@/lib/types";
+import type { PrivacyRequest, WithId } from "@/lib/types";
 
 const TYPE_LABEL: Record<PrivacyRequest["type"], string> = { exclusao: "Exclusão dos dados", correcao: "Correção dos dados", acesso: "Cópia dos dados" };
 
@@ -37,6 +38,32 @@ export function PrivacyAdminCard() {
     setPending(false);
   }
 
+  /** Exclusao completa: dados da clinica (aqui, pelas regras do banco) e depois o login, pelo servidor. */
+  async function erase(item: WithId<PrivacyRequest>) {
+    try {
+      const { anonymized } = await eraseClientData(session, item);
+      const token = await firebase().auth.currentUser?.getIdToken();
+      const response = await fetch("/api/privacy/erase-login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token ?? ""}` },
+        body: JSON.stringify({ clinicId: session.clinicId, uid: item.uid }),
+      }).catch(() => null);
+      if (response?.ok) {
+        toast.success(`Dados de ${item.name} excluídos, incluindo o login. ${anonymized} atendimento(s) ficaram anônimos no histórico.`);
+      } else {
+        const body = response ? ((await response.json().catch(() => ({}))) as { error?: string }) : {};
+        toast.warning(
+          body.error && body.error !== "service_account_not_configured"
+            ? `Dados da clínica excluídos, mas o login não: ${body.error}`
+            : "Dados da clínica excluídos. Falta remover o login: Firebase → Authentication → procure o e-mail e exclua (ou configure FIREBASE_SERVICE_ACCOUNT para fazer isso sozinho).",
+          { duration: 12000 },
+        );
+      }
+    } catch (error) {
+      toast.error(errorMessage(error));
+    }
+  }
+
   const handle = (id: string, name: string) =>
     patchItem(`${base}/privacyRequests/${id}`, { status: "atendido", handledByName: session.name, handledAt: serverTimestamp() }).then(
       () => {
@@ -53,11 +80,14 @@ export function PrivacyAdminCard() {
           <ShieldCheck className="size-5" /> Privacidade e backup (LGPD)
         </CardTitle>
         <CardDescription>
-          Pedidos dos clientes (exclusão, correção, cópia dos dados) e cópia de segurança. Publicamos a{" "}
-          <Link href="/privacidade" className="underline underline-offset-4">
-            Política de Privacidade
-          </Link>{" "}
-          no site.
+          Pedidos dos clientes e backup dos dados.
+          <Hint>
+            Exclusão, correção e cópia dos dados. A{" "}
+            <Link href="/privacidade" className="underline underline-offset-4">
+              Política de Privacidade
+            </Link>{" "}
+            está publicada no site.
+          </Hint>
         </CardDescription>
       </CardHeader>
       <CardContent className="grid gap-4">
@@ -77,6 +107,20 @@ export function PrivacyAdminCard() {
                     {item.note ? ` · ${item.note}` : ""}
                   </span>
                 </span>
+                {item.type === "exclusao" && session.role === "admin" && (
+                  <ConfirmDialog
+                    trigger={
+                      <Button size="sm" variant="destructive">
+                        <Trash2 /> Excluir dados
+                      </Button>
+                    }
+                    title={`Excluir os dados de ${item.name}?`}
+                    description="Apaga a conta, o portal, a conversa, a lista de espera e os pedidos de horário dessa pessoa, anonimiza a ficha e os atendimentos (o histórico financeiro continua, sem o nome) e remove o login. Não dá para desfazer."
+                    confirmLabel="Excluir definitivamente"
+                    destructive
+                    onConfirm={() => erase(item)}
+                  />
+                )}
                 <Button size="sm" variant="outline" onClick={() => handle(item.id, item.name)}>
                   <Check /> Marcar como atendido
                 </Button>
@@ -84,7 +128,7 @@ export function PrivacyAdminCard() {
             ))
           )}
           <p className="text-xs text-muted-foreground">
-            Para excluir: abra o cliente em Clientes, use “Excluir” e remova o login em Authentication, no console do Firebase. Mantenha o que a lei exige guardar.
+            “Excluir dados” faz a exclusão completa. Os lançamentos financeiros e a agenda continuam (anônimos), porque a lei exige guardar os registros fiscais.
           </p>
         </div>
         {canRelease && (

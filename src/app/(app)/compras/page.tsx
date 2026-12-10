@@ -337,7 +337,7 @@ export default function PurchasesPage() {
                     description="A solicitação some da lista para todos."
                     confirmLabel="Excluir"
                     destructive
-                    onConfirm={() => act(removeItem(`${session.base}/purchases/${purchase.id}`), "Solicitação excluída.")}
+                    onConfirm={() => act(removeItem(`${session.base}/purchases/${purchase.id}`, purchase.items.map((item) => item.name).slice(0, 3).join(", ")), "Solicitação excluída.")}
                   />
                   {purchase.status === "pendente" && (
                     <>

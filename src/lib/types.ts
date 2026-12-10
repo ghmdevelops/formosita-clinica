@@ -35,6 +35,12 @@ export interface Clinic {
   pixKey?: string;
   pixName?: string;
   pixCity?: string;
+  /** Taxas da maquininha (% sobre o valor): debito, credito a vista e credito em 2-6x e 7-12x. */
+  cardFees?: { debito?: number; credito1?: number; credito2a6?: number; credito7a12?: number };
+  /** Dias para o debito cair na conta (padrao 1). */
+  cardDebitDays?: number;
+  /** Dias entre as parcelas do credito, a partir do pagamento (padrao 30). */
+  cardCreditDays?: number;
   createdAt: number;
 }
 
@@ -50,8 +56,10 @@ export interface PublicBooking {
   pixKey?: string;
   pixName?: string;
   pixCity?: string;
-  procedures?: Record<string, { name: string; category?: string; durationMin: number; price: number; description?: string }>;
+  procedures?: Record<string, { name: string; category?: string; durationMin: number; price: number; description?: string; resourceIds?: string[]; photoUrl?: string; beforeAfterUrl?: string }>;
   professionals?: Record<string, { name: string; jobTitle?: string }>;
+  /** Bloqueios de agenda que ainda valem (sem o motivo, que e interno). */
+  timeOff?: { professionalId: string; startDate: string; endDate?: string; start?: string; end?: string; weekdays?: number[] }[];
 }
 
 export interface Member {
@@ -72,7 +80,35 @@ export interface Member {
   /** Percentual de comissao sobre procedimentos concluidos (0-100). */
   commissionPct: number;
   inviteCode?: string;
+  /** Cadastrado direto pelo administrador, sem login no sistema (aparece na agenda, comissoes e SMS). */
+  noLogin?: boolean;
+  /** Id do cadastro sem login que esta pessoa substitui (veio pelo convite de acesso); o administrador une os dois. */
+  replaces?: string;
+  /** Desenho escolhido como avatar (ver `avatars.ts`). A foto, quando existe, fica em `memberPhotos/{uid}` e vale mais. */
+  avatar?: string;
+  /** Endereco (editado pela propria pessoa em "Meu perfil"). */
+  address?: Address;
+  /** Contato de emergencia. */
+  emergency?: { name?: string; phone?: string; relation?: string };
+  /** Chave Pix para receber a comissao. */
+  pixKey?: string;
+  /** Registro no conselho profissional (ex.: "CRBM 12345"). */
+  registry?: string;
+  /** Apresentacao curta e especialidades. */
+  bio?: string;
+  profileUpdatedAt?: number;
   joinedAt: number;
+}
+
+export interface Address {
+  cep?: string;
+  street?: string;
+  number?: string;
+  complement?: string;
+  neighborhood?: string;
+  city?: string;
+  /** UF, duas letras. */
+  state?: string;
 }
 
 export interface Invite {
@@ -84,6 +120,8 @@ export interface Invite {
   name?: string;
   email?: string;
   phone?: string;
+  /** Funcionario ja cadastrado sem login que este convite vai transformar em acesso ao sistema. */
+  memberId?: string;
   createdBy: string;
   createdAt: number;
   expiresAt: number;
@@ -112,6 +150,12 @@ export interface Procedure {
   materials?: Record<string, number>;
   /** Texto publico da pagina do procedimento (o que e, para quem serve, o que esperar). */
   description?: string;
+  /** Salas/equipamentos (resources/{id}) que o atendimento ocupa: dois atendimentos nao usam o mesmo recurso ao mesmo tempo. */
+  resourceIds?: string[];
+  /** Foto do procedimento (link https de uma imagem) mostrada nos cartoes do agendamento online. */
+  photoUrl?: string;
+  /** Imagem de antes e depois (link https), mostrada ao escolher o procedimento no agendamento online. */
+  beforeAfterUrl?: string;
   active: boolean;
 }
 
@@ -123,6 +167,8 @@ export interface Product {
   /** Custo unitario em centavos. */
   cost: number;
   supplier?: string;
+  /** Grupo do estoque (ex.: "Descartáveis e EPI", "Facial", "Limpeza e copa"). */
+  category?: string;
   /** Codigo de barras (leitura pela camera). */
   barcode?: string;
   /** Lote e validade ("yyyy-MM-dd") para alertar produtos perto de vencer. */
@@ -195,6 +241,17 @@ export interface Appointment {
   requestId?: string;
   /** Horario anterior ("yyyy-MM-dd HH:mm") quando o atendimento foi reagendado. */
   rescheduledFrom?: string;
+  /** Salas/equipamentos reservados para o atendimento (copiados do procedimento ao agendar). */
+  resourceIds?: string[];
+  /** Sessao de uma serie (mesmo horario repetido): id do primeiro atendimento da serie. */
+  seriesId?: string;
+  /** Quando a pessoa chegou na clinica (marcado pela recepcao, em milissegundos). */
+  arrivedAt?: number;
+  /** Quando o atendimento comecou de fato (milissegundos). */
+  startedAt?: number;
+  /** Desconto dado no pagamento (centavos) e o motivo. */
+  discount?: number;
+  discountReason?: string;
   /** Comissao do profissional em centavos, gravada na conclusao. */
   commission?: number;
   createdBy: string;
@@ -203,7 +260,7 @@ export interface Appointment {
 }
 
 export type TransactionType = "receita" | "despesa";
-export type TransactionStatus = "pago" | "pendente";
+export type TransactionStatus = "pago" | "pendente" | "estornado";
 
 export interface Transaction {
   type: TransactionType;
@@ -222,6 +279,10 @@ export interface Transaction {
   /** Cartao de credito parcelado: em quantas vezes (2 ou mais) e o valor de cada parcela, em centavos. Ausente = a vista. */
   installments?: number;
   installmentValue?: number;
+  /** Taxa da maquininha descontada deste recebimento no cartao, em centavos (calculada pelas taxas das Configuracoes). */
+  fee?: number;
+  /** Estorno (status "estornado"): quem, quando e por que. O lancamento fica no historico, mas nao conta nos totais. */
+  reversal?: { at: number; by: string; byName: string; reason: string };
   createdBy: string;
   createdAt: number;
 }
@@ -249,6 +310,8 @@ export interface Notice {
   createdAt: number;
   /** uid -> timestamp da leitura */
   readBy?: Record<string, number>;
+  /** Quando o aviso e para funcionarios escolhidos: uid -> true. Ausente = toda a equipe. */
+  recipients?: Record<string, true>;
 }
 
 export interface PurchaseItem {
@@ -394,14 +457,33 @@ export interface ChatMessage {
   createdAt: number;
 }
 
-/** Quem recebe um aviso: so a equipe, so os clientes (portal) ou os dois. */
-export type NoticeAudience = "equipe" | "clientes" | "todos";
+/** Primeira tela de cada acesso ao entrar: recepcao e profissionais comecam pela agenda; a gestao pelo Inicio. */
+export function homeFor(role: Role): string {
+  return role === "recepcao" ? "/balcao" : role === "profissional" ? "/agenda" : "/dashboard";
+}
+
+/** Quem recebe um aviso: toda a equipe, funcionarios escolhidos, so os clientes (portal) ou equipe e clientes. */
+export type NoticeAudience = "equipe" | "selecionados" | "clientes" | "todos";
 
 export const AUDIENCE_LABEL: Record<NoticeAudience, string> = {
   equipe: "Toda a equipe",
+  selecionados: "Funcionários específicos",
   clientes: "Todos os clientes",
   todos: "Equipe e clientes",
 };
+
+/**
+ * Um aviso com destinatarios escolhidos so aparece para eles, para quem publicou e para a gestao (que precisa acompanhar).
+ * E uma regra de exibicao: nao esconde o dado de quem tem acesso total ao banco.
+ */
+/** O aviso e dirigido a esta pessoa (sem destinatarios escolhidos = toda a equipe)? Usado nos SMS e nos contadores. */
+export function noticeIsFor(notice: { recipients?: Record<string, true> }, uid: string): boolean {
+  return !notice.recipients || notice.recipients[uid] === true;
+}
+
+export function noticeVisible(notice: { recipients?: Record<string, true>; authorId?: string }, uid: string, manages: boolean): boolean {
+  return !notice.recipients || manages || notice.authorId === uid || notice.recipients[uid] === true;
+}
 
 /** Aviso publicado para os clientes: aparece no portal deles. */
 export interface ClientNotice {
@@ -568,7 +650,162 @@ export interface CashDay {
   expectedCash?: number;
   /** Centavos contados no fechamento. */
   countedCash?: number;
+  /** Contado menos esperado (centavos): negativo = falta, positivo = sobra. */
+  difference?: number;
+  /** Explicacao obrigatoria quando ha diferenca. */
+  justification?: string;
+  /** Quantas vezes a pessoa recontou o dinheiro depois de ver a diferenca. */
+  recounts?: number;
   notes?: string;
+  /** Sangrias (dinheiro tirado da gaveta) e suprimentos (dinheiro colocado), com motivo. */
+  movements?: Record<string, CashMovement>;
+}
+
+export interface CashMovement {
+  type: "sangria" | "suprimento";
+  /** Centavos, sempre positivo. */
+  amount: number;
+  reason: string;
+  at: number;
+  by: string;
+  byName?: string;
+}
+
+/** Passo do ciclo de um atendimento (linha do tempo / dossie). */
+export interface AppointmentEvent {
+  at: number;
+  by: string;
+  byName: string;
+  /** agendado, confirmado, confirmado_link, chegou, chegada_desfeita, iniciado, reagendado, concluido, pagamento, sinal, estoque, estorno, cancelado, faltou... */
+  type: string;
+  detail?: string;
+  /** Lancamento financeiro ligado ao passo (para abrir o recibo). */
+  txId?: string;
+}
+
+/** Item enviado para a lixeira em vez de ser apagado de vez. Guarda o registro inteiro para restaurar. */
+export interface TrashItem {
+  collection: string;
+  itemId: string;
+  label?: string;
+  deletedAt: number;
+  deletedBy: string;
+  deletedByName?: string;
+  reason?: string;
+  data: Record<string, unknown>;
+}
+
+export type BillCategory = "luz" | "agua" | "internet" | "telefone" | "aluguel" | "salario" | "impostos" | "outros";
+
+export const BILL_CATEGORY_LABEL: Record<BillCategory, string> = {
+  luz: "Luz",
+  agua: "Água",
+  internet: "Internet",
+  telefone: "Telefone",
+  aluguel: "Aluguel",
+  salario: "Salário",
+  impostos: "Impostos",
+  outros: "Outros",
+};
+
+/** Conta da empresa (fixa ou avulsa): luz, agua, aluguel, salario de alguem da equipe... */
+export interface Bill {
+  name: string;
+  category: BillCategory;
+  /** Valor previsto, em centavos. */
+  amount: number;
+  /** "yyyy-MM-dd": 1o vencimento (ou o unico, se nao se repete). */
+  startDate: string;
+  endDate?: string;
+  recurrence?: "none" | "monthly";
+  /** Dia do mes do vencimento (1-31) nas contas mensais. */
+  dueDay?: number;
+  /** Salario: a pessoa da equipe. */
+  memberId?: string;
+  memberName?: string;
+  notes?: string;
+  active: boolean;
+  createdBy?: string;
+  createdAt?: number;
+}
+
+/** Pagamento de uma conta num mes. Chave: `${billId}_${yyyy-MM}`. */
+export interface BillPayment {
+  billId: string;
+  month: string;
+  dueDate?: string;
+  amount: number;
+  paidAt: number;
+  paidDate?: string;
+  paidBy: string;
+  paidByName?: string;
+  method?: string;
+  note?: string;
+  transactionId?: string;
+}
+
+export interface QuoteItem {
+  procedureId: string;
+  name: string;
+  durationMin: number;
+  /** Centavos. */
+  price: number;
+}
+
+/** Orcamento enviado ao cliente por link. Se aprovado, a recepcao agenda com o sinal. */
+export interface Quote {
+  clinicName: string;
+  clientId?: string;
+  clientName: string;
+  phone?: string;
+  items: QuoteItem[];
+  /** Centavos (soma dos itens menos o desconto). */
+  total: number;
+  discount?: number;
+  /** Sinal combinado para reservar o horario, em centavos. */
+  depositAmount?: number;
+  validUntil: number;
+  status: "enviado" | "aprovado" | "recusado" | "agendado" | "cancelado";
+  notes?: string;
+  response?: { choice: "aprovar" | "recusar"; at: number; note?: string };
+  /** procedureId -> id do atendimento criado. */
+  scheduled?: Record<string, string>;
+  createdBy: string;
+  createdByName?: string;
+  createdAt: number;
+}
+
+/** Entrada no registro de acessos (so o administrador le). */
+export interface AccessEntry {
+  at: number;
+  userId: string;
+  userName: string;
+  kind: "login" | "ficha";
+  target?: string;
+  clientId?: string;
+  device?: string;
+  location?: string;
+  ip?: string;
+  sessionId?: string;
+}
+
+/** Sessao (aparelho) de um funcionario. `revokedAt` derruba a sessao na hora. */
+export interface SessionRecord {
+  startedAt: number;
+  lastSeenAt: number;
+  device: string;
+  location?: string;
+  ip?: string;
+  revokedAt?: number;
+  revokedBy?: string;
+  revokedByName?: string;
+}
+
+/** Item da rotina do dia marcado como feito. */
+export interface DayTask {
+  by: string;
+  byName: string;
+  at: number;
 }
 
 /** Pedido de avaliacao enviado ao cliente depois do atendimento. O token na URL e o "segredo". */
@@ -641,7 +878,12 @@ export interface AuditEntry {
   action: string;
   target: string;
   detail?: string;
+  /** Area do sistema (Clientes, Financeiro, Agenda...), para filtrar a consulta. */
+  area?: string;
 }
+
+/** Areas da auditoria, na ordem do filtro. */
+export const AUDIT_AREAS = ["Clientes", "Agenda", "Financeiro", "Estoque", "Equipe", "Configurações", "Privacidade", "Comunicação", "Outros"] as const;
 
 /** Pedido de privacidade (LGPD) feito pelo cliente no portal. */
 export interface PrivacyRequest {

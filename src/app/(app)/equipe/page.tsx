@@ -4,8 +4,11 @@ import { Copy, Link2, Send, Trash2, UserPlus } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { useSession } from "@/components/auth-provider";
-import { Field, LoadingBlock, PageHeader, ReleaseOnly, Spinner } from "@/components/shared";
+import { Hint } from "@/components/hint";
+import { Field, LoadingBlock, PageHeader, PhoneInput, ReleaseOnly, Spinner } from "@/components/shared";
 import { AccountsPanel } from "@/components/team/accounts-panel";
+import { DeleteMemberButton } from "@/components/team/delete-member";
+import { UserAvatar } from "@/components/user-avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -15,9 +18,9 @@ import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useMembers } from "@/hooks/use-clinic";
 import { useList } from "@/hooks/use-realtime";
-import { createInvite, logAudit, patchItem, revokeInvite } from "@/lib/actions";
+import { addMember, createInvite, logAudit, mergeMember, patchItem, revokeInvite } from "@/lib/actions";
 import { errorMessage } from "@/lib/firebase";
-import { formatDateTime } from "@/lib/format";
+import { formatDate, formatDateTime, formatPhone, todayISO } from "@/lib/format";
 import { inviteMessage, inviteUrl, isValidPhone } from "@/lib/sms";
 import { appOrigin, sendSingleSms } from "@/lib/sms-client";
 import {
@@ -65,21 +68,19 @@ function JobTitleInput({ member, onSave }: { member: WithId<Member>; onSave: (va
 }
 
 /** Celular do funcionario (usado para receber SMS da agenda do dia e dos avisos). Valida antes de salvar. */
-function PhoneInput({ member, onSave }: { member: WithId<Member>; onSave: (value: string) => void }) {
-  const [text, setText] = useState(member.phone ?? "");
+function MemberPhone({ member, onSave }: { member: WithId<Member>; onSave: (value: string) => void }) {
+  const [text, setText] = useState(formatPhone(member.phone ?? ""));
   function commit() {
     const value = text.trim();
     if (value && !isValidPhone(value)) {
       toast.error("Celular inválido. Use o DDD, ex.: (11) 90000-0000.");
-      setText(member.phone ?? "");
+      setText(formatPhone(member.phone ?? ""));
       return;
     }
     if (value !== (member.phone ?? "")) onSave(value);
   }
   return (
-    <Input
-      type="tel"
-      placeholder="(11) 90000-0000"
+    <PhoneInput
       aria-label={`Celular de ${member.name}`}
       className="w-40"
       value={text}
@@ -120,8 +121,9 @@ function TeamContent() {
   const { data: invites } = useList<Pick<Invite, "role" | "jobTitle" | "name" | "email" | "phone" | "createdAt" | "expiresAt">>(`${base}/invites`);
   const [inviteTitle, setInviteTitle] = useState("");
   const [inviteRole, setInviteRole] = useState<Role>("profissional");
-  const [person, setPerson] = useState({ name: "", phone: "", email: "" });
-  const [creating, setCreating] = useState<"sms" | "link" | null>(null);
+  const [person, setPerson] = useState({ name: "", phone: "", email: "", birthDate: "" });
+  const [creating, setCreating] = useState<"add" | "sms" | "link" | null>(null);
+  const [busyMember, setBusyMember] = useState<string | null>(null);
   const [now] = useState(Date.now);
   const bindPerson = (key: keyof typeof person) => ({
     value: person[key],
@@ -165,25 +167,64 @@ function TeamContent() {
   async function smsInvite(code: string, who: { name?: string; phone: string; email?: string }, jobTitle?: string) {
     const link = inviteUrl(appOrigin(), code, who);
     const outcome = await sendSingleSms(session, "convite", who.phone, inviteMessage(clinic.name, who.name ?? "", link, jobTitle));
-    toast.success(outcome === "enviado" ? "Convite enviado por SMS." : "Abrimos o app de mensagens com o convite pronto. É só enviar.");
+    toast.success(outcome === "enviado" ? "Convite enviado por SMS." : "Sem SMS automático ativado: abrimos o WhatsApp com a mensagem pronta (e copiamos o texto). É só enviar.");
   }
 
-  async function invite(mode: "sms" | "link") {
-    if (mode === "sms" && !isValidPhone(person.phone)) {
-      toast.error("Informe o celular de quem vai receber o SMS (com DDD).");
-      return;
-    }
+  /**
+   * Cadastra o funcionario direto (ja aparece na equipe e na agenda). O convite de acesso ao sistema e opcional:
+   * "sms" envia o link para ele criar a senha, "link" so copia o link.
+   */
+  async function addEmployee(mode: "add" | "sms" | "link") {
+    if (person.name.trim().length < 2) return void toast.error("Informe o nome do funcionário.");
+    if (!person.birthDate) return void toast.error("Informe a data de nascimento.");
+    if (person.phone.trim() && !isValidPhone(person.phone)) return void toast.error("Celular inválido. Use o DDD, ex.: (11) 90000-0000.");
+    if (mode === "sms" && !isValidPhone(person.phone)) return void toast.error("Informe o celular de quem vai receber o SMS (com DDD).");
     setCreating(mode);
     try {
-      const code = await createInvite(session, inviteRole, inviteTitle, person);
-      if (mode === "sms") await smsInvite(code, person, inviteTitle.trim() || undefined);
-      else await copy(inviteUrl(appOrigin(), code, person), `Convite ${code} criado e link copiado.`);
-      setPerson({ name: "", phone: "", email: "" });
+      const title = inviteTitle.trim();
+      const memberId = await addMember(session, { ...person, role: inviteRole, jobTitle: title });
+      logAudit(session, { action: "Cadastrou funcionário", target: person.name.trim(), detail: `${title || ROLE_LABEL[inviteRole]} · acesso ${ROLE_LABEL[inviteRole]}` });
+      if (mode === "add") {
+        toast.success(`${person.name.trim()} foi adicionado(a) à equipe.`);
+      } else {
+        const who = { name: person.name, phone: person.phone, email: person.email };
+        const code = await createInvite(session, inviteRole, title, { ...who, memberId });
+        if (mode === "sms") await smsInvite(code, who, title || undefined);
+        else await copy(inviteUrl(appOrigin(), code, who), "Funcionário adicionado e link de acesso copiado.");
+      }
+      setPerson({ name: "", phone: "", email: "", birthDate: "" });
       setInviteTitle("");
     } catch (error) {
       toast.error(errorMessage(error));
     }
     setCreating(null);
+  }
+
+  /** Convite de acesso para quem ja esta na equipe sem login: SMS se tiver celular, senao copia o link. */
+  async function inviteExisting(member: WithId<Member>) {
+    setBusyMember(member.id);
+    try {
+      const who = { name: member.name, phone: member.phone ?? "", email: member.email };
+      const code = await createInvite(session, member.role, member.jobTitle ?? "", { ...who, memberId: member.id });
+      if (member.phone && isValidPhone(member.phone)) await smsInvite(code, who, member.jobTitle);
+      else await copy(inviteUrl(appOrigin(), code, who), "Link de acesso copiado. Envie para a pessoa criar a senha.");
+    } catch (error) {
+      toast.error(errorMessage(error));
+    }
+    setBusyMember(null);
+  }
+
+  /** A pessoa criou o login pelo convite: une com o cadastro sem login (agenda, comissao e cargo passam para o login). */
+  async function merge(from: WithId<Member>, to: WithId<Member>) {
+    setBusyMember(to.id);
+    try {
+      await mergeMember(session, from, to);
+      logAudit(session, { action: "Uniu cadastros da equipe", target: to.name });
+      toast.success(`Cadastros de ${to.name} unidos: a agenda e a comissão foram mantidas.`);
+    } catch (error) {
+      toast.error(errorMessage(error));
+    }
+    setBusyMember(null);
   }
 
   return (
@@ -200,15 +241,19 @@ function TeamContent() {
         <CardHeader>
           <CardTitle>Cadastrar profissional ou funcionário</CardTitle>
           <CardDescription>
-            Preencha o que já sabe (nome, celular e e-mail), escolha o cargo e envie o link por SMS: a pessoa abre, confere os dados, cria a própria senha e entra
-            já com o cargo e o acesso definidos. Válido por 7 dias.
+            Preencha os dados e clique em <strong>Adicionar funcionário</strong>. O acesso ao sistema é opcional.
+            <Hint>
+              A pessoa já entra na equipe, na agenda e nas comissões. Para dar acesso ao sistema, envie o convite agora ou depois (por SMS, se o provedor estiver
+              ativado, ou pelo WhatsApp): ela cria a própria senha. O convite vale 7 dias.
+            </Hint>
           </CardDescription>
         </CardHeader>
         <CardContent className="grid gap-3">
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <Field label="Nome">{(id) => <Input id={id} autoComplete="off" {...bindPerson("name")} />}</Field>
-            <Field label="Celular">{(id) => <Input id={id} type="tel" placeholder="(11) 90000-0000" {...bindPerson("phone")} />}</Field>
-            <Field label="E-mail">{(id) => <Input id={id} type="email" {...bindPerson("email")} />}</Field>
+            <Field label="Celular">{(id) => <PhoneInput id={id} autoComplete="off" {...bindPerson("phone")} />}</Field>
+            <Field label="E-mail (opcional)">{(id) => <Input id={id} type="email" autoComplete="off" {...bindPerson("email")} />}</Field>
+            <Field label="Data de nascimento">{(id) => <Input id={id} type="date" max={todayISO()} {...bindPerson("birthDate")} />}</Field>
           </div>
           <div className="grid items-end gap-3 sm:grid-cols-[1fr_12rem]">
             <Field label="Cargo">
@@ -245,11 +290,14 @@ function TeamContent() {
           </div>
           <p className="text-xs text-muted-foreground">{ROLE_HELP[inviteRole]}</p>
           <div className="flex flex-wrap gap-2">
-            <Button onClick={() => invite("sms")} disabled={creating !== null}>
-              {creating === "sms" ? <Spinner /> : <Send />} Enviar convite por SMS
+            <Button onClick={() => addEmployee("add")} disabled={creating !== null}>
+              {creating === "add" ? <Spinner /> : <UserPlus />} Adicionar funcionário
             </Button>
-            <Button variant="outline" onClick={() => invite("link")} disabled={creating !== null}>
-              {creating === "link" ? <Spinner /> : <UserPlus />} Só gerar link
+            <Button variant="outline" onClick={() => addEmployee("sms")} disabled={creating !== null}>
+              {creating === "sms" ? <Spinner /> : <Send />} Adicionar e enviar acesso (SMS ou WhatsApp)
+            </Button>
+            <Button variant="ghost" onClick={() => addEmployee("link")} disabled={creating !== null}>
+              {creating === "link" ? <Spinner /> : <Link2 />} Adicionar e copiar link de acesso
             </Button>
           </div>
 
@@ -329,6 +377,9 @@ function TeamContent() {
                 <TableHead>Envia pendências</TableHead>
                 <TableHead>Comissão</TableHead>
                 <TableHead>Ativo</TableHead>
+                <TableHead className="w-0">
+                  <span className="sr-only">Excluir</span>
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -336,15 +387,40 @@ function TeamContent() {
                 // O dono da clinica e o proprio usuario nao podem ser rebaixados nem desativados por aqui.
                 const locked = member.id === uid || member.id === clinic.ownerId;
                 const onAgenda = attends(member);
+                // Entrou pelo convite de acesso de um cadastro sem login que ainda existe: oferece unir os dois.
+                const replaced = member.replaces ? members.find((item) => item.id === member.replaces && item.noLogin) : undefined;
                 return (
                   <TableRow key={member.id}>
                     <TableCell>
+                      <div className="flex items-start gap-2.5">
+                        <UserAvatar uid={member.id} name={member.name} avatar={member.avatar} className="mt-0.5 size-9" />
+                        <div className="min-w-0">
                       <span className="font-medium">{member.name}</span>
                       {member.id === clinic.ownerId && <Badge className="ml-2">Dono</Badge>}
-                      <span className="block text-xs text-muted-foreground">{member.email}</span>
+                      {member.noLogin && (
+                        <Badge variant="secondary" className="ml-2" title="Cadastrado sem acesso ao sistema">
+                          Sem login
+                        </Badge>
+                      )}
+                      <span className="block text-xs text-muted-foreground">
+                        {member.email}
+                        {member.birthDate ? `${member.email ? " · " : ""}nasc. ${formatDate(member.birthDate)}` : ""}
+                      </span>
+                      {member.noLogin && (
+                        <Button variant="link" size="sm" className="h-auto p-0 text-xs" disabled={busyMember !== null} onClick={() => inviteExisting(member)}>
+                          {busyMember === member.id ? <Spinner /> : <Send />} Enviar convite de acesso
+                        </Button>
+                      )}
+                      {replaced && (
+                        <Button variant="link" size="sm" className="h-auto p-0 text-xs" disabled={busyMember !== null} onClick={() => merge(replaced, member)}>
+                          {busyMember === member.id ? <Spinner /> : <UserPlus />} Unir com o cadastro sem login
+                        </Button>
+                      )}
+                        </div>
+                      </div>
                     </TableCell>
                     <TableCell>
-                      <PhoneInput
+                      <MemberPhone
                         key={member.phone ?? ""}
                         member={member}
                         onSave={(value) => patch(member, { phone: value || null }, value ? `Celular de ${member.name} salvo.` : `Celular de ${member.name} removido.`)}
@@ -420,6 +496,13 @@ function TeamContent() {
                         aria-label={`${member.name} ativo`}
                         onCheckedChange={(active) => patch(member, { active }, active ? "Acesso reativado." : "Acesso desativado.")}
                       />
+                    </TableCell>
+                    <TableCell>
+                      {locked ? (
+                        <span className="block size-8" aria-hidden />
+                      ) : (
+                        <DeleteMemberButton member={member} />
+                      )}
                     </TableCell>
                   </TableRow>
                 );

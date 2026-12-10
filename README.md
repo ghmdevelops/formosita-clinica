@@ -158,3 +158,41 @@ Ideias centrais para estudar:
 ## Registro corporativo (Artifactory)
 
 O registro npm bloqueia pacotes publicados há poucos dias. Instale sempre com `--before=<data de ~1 semana atrás>` para resolver versões já liberadas. Para scripts Node que acessam a internet atrás do proxy, use `node --use-system-ca`.
+
+## Novidades: agenda, financeiro e automações
+
+- **Bloqueios de agenda** (Agenda → Bloqueios): folga, almoço/intervalo (ex.: 12h–13h de segunda a sexta, sem fim), férias e bloqueio pontual, por profissional ou para a clínica toda. Somem dos horários livres da agenda, do chat e da página pública.
+- **Sessões em série**: no novo agendamento, "Repetir" (toda semana, a cada 2/3/4 semanas) cria as próximas sessões e avisa os dias que estavam ocupados.
+- **Arrastar para remarcar**: na grade, arraste o atendimento para outro horário ou profissional (no computador).
+- **Salas e equipamentos** (Procedimentos → Salas e equipamentos): ligados ao procedimento, impedem dois atendimentos ao mesmo tempo no mesmo recurso (travas em `resourceSlots`).
+- **Taxas da maquininha** (Configurações): cada recebimento no cartão grava a taxa; o lucro sai líquido e o fluxo de caixa usa os prazos de débito e crédito da clínica.
+- **Rentabilidade** (Financeiro → Rentabilidade): lucro e margem por procedimento (receita − material − comissão − taxa).
+- **Confirmação no servidor** (`/api/confirm`): com as variáveis `AUTOMATION_*`, a resposta do cliente ao lembrete é aplicada na hora. Sem elas, a equipe aplica ao abrir o sistema.
+- **Lista de espera automática**: num cancelamento, as 3 primeiras pessoas que querem o mesmo procedimento recebem o link por SMS (se o SMS estiver ativado); senão, a recepção é avisada pelo sino.
+- **Exclusão LGPD completa** (Configurações → Privacidade → Excluir dados): apaga conta, portal, conversa, lista de espera e pedidos, anonimiza a ficha e os atendimentos e, com `FIREBASE_SERVICE_ACCOUNT`, apaga o login.
+- **Avisos para funcionários específicos**: em "Quem recebe", escolha "Funcionários específicos" e marque as pessoas.
+
+Depois de atualizar, publique de novo o `database.rules.json` (novos nós: `timeOff`, `resources`, `resourceSlots`, índice `clients.uid` e exclusão de conversa pelo administrador).
+
+## Perfil, avatar e auditoria
+
+- **Meu perfil** (menu do avatar → Meu perfil): foto (tirar na hora, escolher da galeria) ou um desenho pronto; celular, nascimento, endereço (CEP preenche sozinho), contato de emergência, chave Pix da comissão, registro profissional e apresentação. Cargo, acesso e comissão continuam só com o administrador. A aba **Minha atividade** mostra, por mês, os procedimentos feitos e a comissão, os pacotes que a pessoa fechou e os pagamentos que registrou.
+- A foto é recortada e reduzida (JPEG pequeno) e guardada em `memberPhotos/{uid}`, fora do cadastro, para não pesar a lista da equipe.
+- **Auditoria** (só administrador): nada carrega ao abrir. Escolha o período e clique em **Listar** (uma leitura só, até 1.000 registros, do mais recente ao mais antigo); filtre por área e pessoa, busque no resultado e baixe o CSV. Registra cadastros e alterações de clientes, agenda (agendar, confirmar, cancelar, falta, reagendar, concluir), financeiro (pagamentos, sinais, pacotes, lançamentos), estoque, compras, procedimentos, configurações, avisos, equipe e perfis.
+
+Depois de atualizar, publique de novo o `database.rules.json` (novos nós: `memberPhotos`, campos de perfil em `members`, `audit.area` e o índice `audit.at`, índice `clientPackages.soldBy`).
+
+## Recepção, contas e rastreabilidade
+
+- **Balcão** (`/balcao`, página inicial da recepção): quatro colunas (Chegando, Na espera, Em atendimento, Para pagar) com o tempo de cada pessoa. "Chegou" avisa o profissional pelo sino; "Iniciar" e "Concluir" andam com o cliente pelas colunas; "Receber" abre o pagamento. Em cima, a **Rotina do dia** (abrir o caixa, não confirmados, estoque, pedidos do site; e no fim pagamentos, faltas, amanhã e fechar o caixa), que se completa sozinha e também pode ser marcada à mão.
+- **Dossiê do atendimento**: no atendimento aberto, "Dossiê do atendimento" mostra o ciclo todo (agendado, confirmado, chegou, iniciado, concluído, pagamento com recibo, baixa de estoque, estorno), quem fez cada passo e a hora. Os registros (`appointmentEvents`) entram na mesma gravação da alteração. Atendimentos antigos mostram só o que o cadastro guardava ("registro antigo").
+- **Lixeira e estorno**: cliente, produto, procedimento, pacote, compra e aviso excluídos vão para a **Lixeira** (a gestão restaura ou apaga de vez). Lançamentos financeiros **nunca são apagados** (as regras do banco bloqueiam): são **estornados** com motivo obrigatório e deixam de contar nos totais.
+- **Fichas repetidas**: aviso ao cadastrar o mesmo telefone ou nome e botão "Fichas repetidas" em Clientes para **unir** (atendimentos e pacotes passam para a ficha que fica; a outra vai para a Lixeira).
+- **Contas da empresa** (`/contas`): luz, água, internet, aluguel, salários (escolhendo a pessoa da equipe) e outras, com vencimento e repetição mensal. "Pagar" grava o pagamento e lança a despesa no Financeiro; selo no menu para atrasadas e a vencer em 3 dias.
+- **Orçamentos** (`/orcamentos`): proposta com validade e link para o cliente aprovar (com Pix do sinal). Aprovado, a recepção agenda cada procedimento com o cliente e o sinal já preenchidos.
+- **Caixa**: sangria e suprimento com motivo, conferência cega (conta antes de ver o esperado), diferença com justificativa obrigatória; depois de fechado, só a gestão altera.
+- **Integridade** (`/integridade`): diferença de caixa, desconto fora da curva (orçamentos), exclusões em sequência, alterações fora do horário, atendimento concluído sem pagamento e pagamento sem atendimento. Só busca ao clicar em Verificar.
+- **Acessos** (`/acessos`, administrador): aparelhos conectados (navegador, sistema, lugar aproximado) com "Encerrar" (o aparelho sai sozinho), registro de entradas e de quem abriu a ficha de cada cliente (consulta por período). Cada pessoa vê os próprios aparelhos em Meu perfil. O lugar vem dos cabeçalhos da Vercel (`/api/whoami`) e o IP é guardado sem o final.
+- **QR Code** do link de agendamento ao lado do link, em Configurações.
+
+**Importante:** publique o `database.rules.json` ANTES de (ou junto com) o deploy. Sem as regras novas, os registros da linha do tempo não são gravados (o agendar/concluir/receber continua funcionando), e lixeira, contas, orçamentos, acessos e o caixa novo não funcionam.

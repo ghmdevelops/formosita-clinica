@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { useAuth } from "@/components/auth-provider";
-import { AuthHeader, Field, GoogleButton, LoadingBlock, OrDivider, PasswordInput, SubmitButton } from "@/components/shared";
+import { AuthHeader, Field, GoogleButton, LoadingBlock, OrDivider, PasswordInput, PhoneInput, SubmitButton } from "@/components/shared";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -119,7 +119,7 @@ function ClientSignupForm() {
         <form onSubmit={submit} className="grid gap-5">
           <Field label="Seu nome">{(id) => <Input id={id} autoComplete="name" required className="h-11" {...bind("name")} />}</Field>
           <Field label="Celular (WhatsApp)" hint="Usamos para confirmar seus horários.">
-            {(id) => <Input id={id} type="tel" autoComplete="tel" placeholder="(11) 90000-0000" required className="h-11" {...bind("phone")} />}
+            {(id) => <PhoneInput id={id} required className="h-11" {...bind("phone")} />}
           </Field>
           <Field label="Data de nascimento">
             {(id) => <Input id={id} type="date" autoComplete="bday" required max={todayISO()} className="h-11" {...bind("birthDate")} />}

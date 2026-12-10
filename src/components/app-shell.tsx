@@ -10,6 +10,14 @@ import {
   HandCoins,
   Hourglass,
   Inbox,
+  ChevronDown,
+  ConciergeBell,
+  FileText,
+  Fingerprint,
+  Landmark,
+  ShieldCheck,
+  Trash2,
+  UserRound,
   LayoutDashboard,
   LogOut,
   Megaphone,
@@ -31,6 +39,7 @@ import {
   Wallet,
   WifiOff,
   type LucideIcon,
+  Search,
 } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
@@ -39,11 +48,14 @@ import { useTheme } from "next-themes";
 import { useEffect, useMemo, useState } from "react";
 import { SessionProvider, useAuth, useSession, type Session } from "@/components/auth-provider";
 import { ConfirmationSync } from "@/components/agenda/confirmation-sync";
+import { AccountClientSync } from "@/components/clients/account-client-sync";
 import { NotificationsBell } from "@/components/notifications-bell";
 import { DelinquencyAutoSms } from "@/components/payments/delinquency-auto-sms";
+import { CommandPalette } from "@/components/command-palette";
+import { SessionTracker } from "@/components/session-tracker";
+import { UserAvatar } from "@/components/user-avatar";
 import { PublicBookingSync } from "@/components/public-booking-sync";
 import { Spinner } from "@/components/shared";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -59,8 +71,9 @@ import { useList, useValue } from "@/hooks/use-realtime";
 import { BRAND } from "@/lib/brand";
 import { amountRemaining } from "@/lib/finance";
 import { firebase } from "@/lib/firebase";
-import { formatMoney, initials } from "@/lib/format";
-import { hasFullAccess, ROLE_LABEL, type BookingRequest, type ChatThread, type IntakeLink, type Notice, type Pending, type ReviewLink, type Role, type WaitlistEntry } from "@/lib/types";
+import { billAttention } from "@/lib/bills";
+import { formatMoney, shiftMonth, todayISO } from "@/lib/format";
+import { hasFullAccess, homeFor, noticeVisible, ROLE_LABEL, type Bill, type BillPayment, type BookingRequest, type ChatThread, type IntakeLink, type Notice, type Pending, type Quote, type ReviewLink, type Role, type WaitlistEntry } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 interface NavItem {
@@ -75,11 +88,24 @@ interface NavItem {
   roles?: Role[];
   /** Escondido para o acesso "apoio" (ex.: faxineira), que so usa avisos e compras. */
   hiddenForSupport?: boolean;
+  /** Nome diferente para alguns acessos (ex.: o profissional ve a agenda como "Meu dia"). */
+  labels?: Partial<Record<Role, string>>;
 }
+
+/** Grupos recolhiveis do menu. O Inicio fica solto no topo. */
+const NAV_GROUPS: { id: string; label: string; hrefs: string[] }[] = [
+  { id: "atendimento", label: "Atendimento", hrefs: ["/balcao", "/agenda", "/chat", "/orcamentos", "/solicitacoes", "/espera", "/conversas"] },
+  { id: "clientes", label: "Clientes", hrefs: ["/clientes", "/pacotes", "/relacionamento", "/avaliacoes"] },
+  { id: "financeiro", label: "Financeiro", hrefs: ["/pagamentos", "/inadimplencias", "/financeiro", "/contas", "/extrato"] },
+  { id: "estoque", label: "Estoque e compras", hrefs: ["/procedimentos", "/estoque", "/compras"] },
+  { id: "equipe", label: "Equipe e configurações", hrefs: ["/avisos", "/pendencias", "/perfil", "/equipe", "/auditoria", "/integridade", "/acessos", "/lixeira", "/configuracoes"] },
+];
 
 const NAV: NavItem[] = [
   { href: "/dashboard", label: "Início", icon: LayoutDashboard },
-  { href: "/agenda", label: "Agenda", icon: CalendarDays, hiddenForSupport: true },
+  { href: "/balcao", label: "Balcão", icon: ConciergeBell, roles: ["admin", "gerente", "recepcao"] },
+  { href: "/agenda", label: "Agenda", icon: CalendarDays, hiddenForSupport: true, labels: { profissional: "Meu dia" } },
+  { href: "/orcamentos", label: "Orçamentos", icon: FileText, roles: ["admin", "gerente", "recepcao"] },
   { href: "/chat", label: "Agendar por chat", short: "Chat", icon: MessageCircle, hiddenForSupport: true },
   { href: "/solicitacoes", label: "Solicitações", icon: Inbox, hiddenForSupport: true },
   { href: "/espera", label: "Lista de espera", icon: Hourglass, hiddenForSupport: true },
@@ -96,9 +122,14 @@ const NAV: NavItem[] = [
   { href: "/estoque", label: "Estoque", icon: Package, hiddenForSupport: true },
   { href: "/compras", label: "Compras", icon: ShoppingCart },
   { href: "/financeiro", label: "Financeiro", icon: Wallet, adminOnly: true },
+  { href: "/contas", label: "Contas da empresa", short: "Contas", icon: Landmark, adminOnly: true },
   { href: "/avisos", label: "Avisos", icon: Megaphone },
   { href: "/pendencias", label: "Pendências", icon: ClipboardCheck },
+  { href: "/perfil", label: "Meu perfil", icon: UserRound },
   { href: "/equipe", label: "Equipe", icon: UserCog, adminOnly: true, releaseOnly: true },
+  { href: "/integridade", label: "Integridade", icon: ShieldCheck, adminOnly: true },
+  { href: "/lixeira", label: "Lixeira", icon: Trash2, adminOnly: true },
+  { href: "/acessos", label: "Acessos", icon: Fingerprint, releaseOnly: true },
   { href: "/configuracoes", label: "Configurações", icon: Settings, adminOnly: true },
 ];
 
@@ -195,19 +226,27 @@ function useBadges(): { badges: Record<string, number>; overdue: { count: number
   const chats = useList<ChatThread>(support ? null : `${base}/chats`);
   const reviews = useList<ReviewLink>(isAdmin ? `${base}/reviewLinks` : null, { orderBy: "status", equalTo: "respondido" });
   const waiting = useList<WaitlistEntry>(support ? null : `${base}/waitlist`, { orderBy: "status", equalTo: "aguardando" });
+  // Orcamentos aprovados pelo cliente que ainda esperam horario (gestao e recepcao).
+  const approvedQuotes = useList<Quote>(isAdmin || role === "recepcao" ? `${base}/quotes` : null, { orderBy: "status", equalTo: "aprovado" });
   // Pendencias dirigidas a mim que ainda nao confirmei ("Estou ciente"): todo mundo da equipe le as proprias.
   const mine = useList<Pending>(`${base}/pendings/${uid}`);
+  // Contas da empresa (so a gestao): atrasadas ou vencendo em ate 3 dias.
+  const bills = useList<Bill>(isAdmin ? `${base}/bills` : null);
+  const billPayments = useList<BillPayment>(isAdmin ? `${base}/billPayments` : null, { orderBy: "month", startAt: shiftMonth(todayISO().slice(0, 7), -4) });
+  const billAlerts = isAdmin ? billAttention(bills.data, billPayments.data, todayISO()) : { overdue: [], soon: [] };
   return {
     badges: {
       "/pendencias": mine.data.filter((pending) => !pending.ackAt).length,
-      "/avisos": notices.data.filter((notice) => !notice.readBy?.[uid]).length,
+      "/avisos": notices.data.filter((notice) => noticeVisible(notice, uid, isAdmin) && !notice.readBy?.[uid]).length,
       "/solicitacoes": requests.data.length,
       "/espera": waiting.data.length,
+      "/orcamentos": approvedQuotes.data.length,
       "/avaliacoes": reviews.data.filter((item) => (item.response?.rating ?? 5) <= 3 && !item.handled).length,
       "/clientes": intakes.data.length,
       "/conversas": chats.data.filter((thread) => (thread.unreadStaff ?? 0) > 0).length,
       "/pagamentos": payments.unpaid.length,
       "/inadimplencias": isAdmin ? payments.overdue.length : 0,
+      "/contas": billAlerts.overdue.length + billAlerts.soon.length,
     },
     // Inadimplencia: concluidos de dias anteriores sem pagamento registrado. O alerta e so da gestao.
     overdue: {
@@ -218,31 +257,70 @@ function useBadges(): { badges: Record<string, number>; overdue: { count: number
   };
 }
 
+const NAV_OPEN_KEY = "fmrt-nav-open";
+
 function NavLinks({ items, badges, onNavigate }: { items: NavItem[]; badges: Record<string, number>; onNavigate?: () => void }) {
   const pathname = usePathname();
+  const { role } = useSession();
+  // O que a pessoa abriu/fechou fica guardado neste aparelho; sem escolha, abre o grupo da tela atual e o de Atendimento.
+  const [stored, setStored] = useState<Record<string, boolean>>(() => {
+    if (typeof window === "undefined") return {};
+    try {
+      return JSON.parse(window.localStorage.getItem(NAV_OPEN_KEY) ?? "{}") as Record<string, boolean>;
+    } catch {
+      return {};
+    }
+  });
+  const isActive = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
+  const grouped = new Set(NAV_GROUPS.flatMap((group) => group.hrefs));
+
+  const link = ({ href, label, labels, icon: Icon }: NavItem) => (
+    <Link
+      key={href}
+      href={href}
+      onClick={onNavigate}
+      aria-current={isActive(href) ? "page" : undefined}
+      className={cn(
+        "flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground",
+        isActive(href) && "bg-accent text-primary",
+      )}
+    >
+      <Icon className="size-4.5 shrink-0" />
+      <span className="flex-1 truncate">{labels?.[role] ?? label}</span>
+      {(badges[href] ?? 0) > 0 && (
+        <span className="rounded-full bg-primary px-1.5 text-[11px] leading-4.5 font-semibold text-primary-foreground">{badges[href]}</span>
+      )}
+    </Link>
+  );
+
   return (
     <nav className="grid gap-0.5">
-      {items.map(({ href, label, icon: Icon }) => {
-        const active = pathname === href || pathname.startsWith(`${href}/`);
+      {items.filter((item) => !grouped.has(item.href)).map(link)}
+      {NAV_GROUPS.map((group) => {
+        const groupItems = items.filter((item) => group.hrefs.includes(item.href));
+        if (groupItems.length === 0) return null;
+        const open = stored[group.id] ?? (group.id === "atendimento" || groupItems.some((item) => isActive(item.href)));
+        const pending = groupItems.reduce((sum, item) => sum + (badges[item.href] ?? 0), 0);
         return (
-          <Link
-            key={href}
-            href={href}
-            onClick={onNavigate}
-            aria-current={active ? "page" : undefined}
-            className={cn(
-              "flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground",
-              active && "bg-accent text-primary",
-            )}
-          >
-            <Icon className="size-4.5 shrink-0" />
-            <span className="flex-1 truncate">{label}</span>
-            {(badges[href] ?? 0) > 0 && (
-              <span className="rounded-full bg-primary px-1.5 text-[11px] leading-4.5 font-semibold text-primary-foreground">
-                {badges[href]}
-              </span>
-            )}
-          </Link>
+          <div key={group.id} className="mt-1.5">
+            <button
+              type="button"
+              aria-expanded={open}
+              onClick={() => {
+                const next = { ...stored, [group.id]: !open };
+                setStored(next);
+                window.localStorage.setItem(NAV_OPEN_KEY, JSON.stringify(next));
+              }}
+              className="flex w-full items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase hover:text-foreground"
+            >
+              <ChevronDown className={cn("size-3.5 shrink-0 transition-transform", !open && "-rotate-90")} />
+              <span className="flex-1 truncate text-left">{group.label}</span>
+              {!open && pending > 0 && (
+                <span className="rounded-full bg-primary px-1.5 text-[11px] leading-4.5 font-semibold tracking-normal text-primary-foreground normal-case">{pending}</span>
+              )}
+            </button>
+            {open && <div className="grid gap-0.5">{groupItems.map(link)}</div>}
+          </div>
         );
       })}
     </nav>
@@ -266,15 +344,12 @@ function UserMenu() {
   const session = useSession();
   const { resolvedTheme, setTheme } = useTheme();
   const dark = resolvedTheme === "dark";
+  const { member } = useAuth();
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" size="icon-lg" className="rounded-full" aria-label="Menu do usuário">
-          <Avatar>
-            <AvatarFallback className="bg-primary text-xs font-semibold text-primary-foreground">
-              {initials(session.name)}
-            </AvatarFallback>
-          </Avatar>
+          <UserAvatar uid={session.uid} name={session.name} avatar={member?.avatar} />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-56">
@@ -285,6 +360,11 @@ function UserMenu() {
           </p>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
+        <DropdownMenuItem asChild>
+          <Link href="/perfil">
+            <UserRound /> Meu perfil
+          </Link>
+        </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => setTheme(dark ? "light" : "dark")}>
           {dark ? <Sun /> : <Moon />} Tema {dark ? "claro" : "escuro"}
         </DropdownMenuItem>
@@ -301,6 +381,8 @@ function Chrome({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const { badges, overdue } = useBadges();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const router = useRouter();
   const support = session.role === "apoio";
   const items = NAV.filter(
     (item) =>
@@ -316,11 +398,34 @@ function Chrome({ children }: { children: React.ReactNode }) {
   const current = NAV.find((item) => pathname === item.href || pathname.startsWith(`${item.href}/`));
   const restricted = !!current && !items.includes(current);
 
+  // Primeira tela da sessao: recepcao e profissionais caem na agenda; a gestao no Inicio. So no primeiro acesso: depois, "Inicio" vai para o Inicio.
+  useEffect(() => {
+    if (window.sessionStorage.getItem("fmrt-landed")) return;
+    window.sessionStorage.setItem("fmrt-landed", "1");
+    const home = homeFor(session.role);
+    if (pathname === "/dashboard" && home !== "/dashboard") router.replace(home);
+  }, [pathname, session.role, router]);
+
+  // Busca geral: Ctrl+K (ou Cmd+K) em qualquer tela.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setSearchOpen((value) => !value);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   return (
     <div className="flex flex-1">
+      <SessionTracker />
       {session.isAdmin && <PublicBookingSync />}
       {session.isAdmin && <DelinquencyAutoSms />}
       {session.role !== "apoio" && <ConfirmationSync />}
+      {session.role !== "apoio" && <AccountClientSync />}
+      {!support && <CommandPalette open={searchOpen} onOpenChange={setSearchOpen} screens={items.map(({ href, label, labels, icon }) => ({ href, label: labels?.[session.role] ?? label, icon }))} />}
       {/* Desktop e tablet deitado: menu lateral fixo */}
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 flex-col gap-4 border-r bg-card p-3 lg:flex">
         <div className="px-1.5 pt-1.5">
@@ -338,6 +443,12 @@ function Chrome({ children }: { children: React.ReactNode }) {
           </div>
           <div className="hidden flex-1 lg:block" />
           <OfflineBadge />
+          {!support && (
+            <Button variant="outline" size="sm" onClick={() => setSearchOpen(true)} aria-label="Buscar (Ctrl+K)" className="text-muted-foreground">
+              <Search /> <span className="hidden sm:inline">Buscar</span>
+              <kbd className="hidden rounded border px-1 text-[10px] md:inline">Ctrl K</kbd>
+            </Button>
+          )}
           <NotificationsBell />
           <UserMenu />
         </header>
@@ -385,7 +496,7 @@ function Chrome({ children }: { children: React.ReactNode }) {
         className="fixed inset-x-0 bottom-0 z-30 grid border-t bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden"
         style={{ gridTemplateColumns: `repeat(${bottomItems.length + 1}, minmax(0, 1fr))` }}
       >
-        {bottomItems.map(({ href, label, short, icon: Icon }) => {
+        {bottomItems.map(({ href, label, short, labels, icon: Icon }) => {
           const active = pathname === href;
           return (
             <Link
@@ -398,7 +509,7 @@ function Chrome({ children }: { children: React.ReactNode }) {
               )}
             >
               <Icon className="size-5" />
-              {short ?? label}
+              {labels?.[session.role] ?? short ?? label}
               {(badges[href] ?? 0) > 0 && <span className="absolute top-1.5 left-1/2 ml-2 size-2 rounded-full bg-primary" />}
             </Link>
           );

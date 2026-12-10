@@ -195,6 +195,15 @@ export function reminderMessage(clinic: string, name: string, procedure: string,
   return clip(`Ola ${firstName(name)}! Lembrete da ${clinic}: ${procedure} em ${brDate(date)} as ${start}. Confirme, remarque ou cancele em 1 toque: ${link}`, MAX_TEXT);
 }
 
+/** Orcamento com validade: o cliente ve os itens e aprova pelo link. */
+export const quoteUrl = (origin: string, clinicId: string, token: string): string => `${origin}/orcamento?c=${clinicId}&t=${token}`;
+
+export function quoteMessage(clinic: string, name: string, total: number, validUntil: number, link: string): string {
+  const until = new Date(validUntil).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", timeZone: "America/Sao_Paulo" });
+  const value = (total / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+  return clip(`Ola ${firstName(name)}! Segue o seu orcamento da ${clinic}: ${value}, valido ate ${until}. Veja e aprove aqui: ${link}`, MAX_TEXT);
+}
+
 /** Aviso de vaga aberta para quem esta na lista de espera. */
 export function waitlistMessage(clinic: string, name: string, procedure: string, link: string): string {
   return clip(`Ola ${firstName(name)}! Abriu uma vaga de ${procedure} na ${clinic}. Quer garantir? Agende aqui: ${link}`, MAX_TEXT);

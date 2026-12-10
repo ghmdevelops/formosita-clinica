@@ -100,7 +100,7 @@ function PackageForm({ item, onDone }: { item: WithId<ServicePackage> | null; on
             description="Os pacotes já vendidos continuam valendo; ele só deixa de ser oferecido."
             confirmLabel="Excluir"
             destructive
-            onConfirm={() => removeItem(`${base}/packages/${item.id}`).then(onDone, (error) => toast.error(errorMessage(error)))}
+            onConfirm={() => removeItem(`${base}/packages/${item.id}`, item.name).then(onDone, (error) => toast.error(errorMessage(error)))}
           />
         )}
         <SubmitButton pending={pending}>Salvar pacote</SubmitButton>

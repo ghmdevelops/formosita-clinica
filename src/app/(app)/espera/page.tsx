@@ -11,7 +11,7 @@ import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/componen
 import { useList } from "@/hooks/use-realtime";
 import { patchItem } from "@/lib/actions";
 import { errorMessage } from "@/lib/firebase";
-import { formatDate, formatDateTime } from "@/lib/format";
+import { formatDate, formatDateTime, formatPhone } from "@/lib/format";
 import { waitlistMessage } from "@/lib/sms";
 import { appOrigin, sendSingleSms } from "@/lib/sms-client";
 import type { WaitlistEntry, WithId } from "@/lib/types";
@@ -37,7 +37,7 @@ export default function WaitlistPage() {
       const link = `${appOrigin()}/agendar?c=${clinicId}&procedimento=${item.procedureId}`;
       const outcome = await sendSingleSms(session, "cliente", item.phone, waitlistMessage(session.clinic.name, item.name, item.procedureName, link));
       await patchItem(`${base}/waitlist/${item.id}`, { status: "avisado" });
-      toast.success(outcome === "enviado" ? "SMS enviado." : "Abrimos o app de mensagens com o texto pronto.");
+      toast.success(outcome === "enviado" ? "SMS enviado." : "Sem SMS automático ativado: abrimos o WhatsApp com a mensagem pronta (e copiamos o texto). É só enviar.");
     } catch (error) {
       toast.error(errorMessage(error));
     }
@@ -67,7 +67,7 @@ export default function WaitlistPage() {
                   {item.desiredDate ? ` · queria ${formatDate(item.desiredDate)}` : ""}
                 </p>
                 <a href={`tel:${item.phone}`} className="text-muted-foreground hover:text-foreground">
-                  {item.phone}
+                  {formatPhone(item.phone)}
                 </a>
                 {item.notes && <p className="text-muted-foreground">“{item.notes}”</p>}
                 <p className="text-xs text-muted-foreground">Entrou em {formatDateTime(item.createdAt)}</p>

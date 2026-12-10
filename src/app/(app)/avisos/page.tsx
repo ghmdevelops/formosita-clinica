@@ -7,6 +7,7 @@ import { useSession } from "@/components/auth-provider";
 import { ConfirmDialog, EmptyState, Field, LoadingBlock, PageHeader, Spinner, SubmitButton } from "@/components/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -21,7 +22,7 @@ import { errorMessage } from "@/lib/firebase";
 import { formatDateTime } from "@/lib/format";
 import { dateInSaoPaulo, noticesMessage } from "@/lib/sms";
 import { reportSmsResult, sendSms } from "@/lib/sms-client";
-import { AUDIENCE_LABEL, type ClientNotice, type Notice, type NoticeAudience, type NoticePriority } from "@/lib/types";
+import { AUDIENCE_LABEL, memberTitle, noticeIsFor, noticeVisible, type ClientNotice, type Notice, type NoticeAudience, type NoticePriority } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const PRIORITY: Record<NoticePriority, { label: string; badge: string; card: string }> = {
@@ -37,22 +38,29 @@ function NoticeForm({ onDone }: { onDone: () => void }) {
   const [audience, setAudience] = useState<NoticeAudience>("equipe");
   const [alsoSms, setAlsoSms] = useState(false);
   const [pending, setPending] = useState(false);
+  const [chosen, setChosen] = useState<string[]>([]);
   const set = (patch: Partial<typeof form>) => setForm((prev) => ({ ...prev, ...patch }));
-  const withPhone = members.filter((member) => member.active && member.phone && member.id !== session.uid);
+  const others = members.filter((member) => member.active && member.id !== session.uid);
+  const picking = audience === "selecionados";
   const toTeam = audience !== "clientes";
+  const withPhone = others.filter((member) => member.phone && (!picking || chosen.includes(member.id)));
+  const toggle = (id: string, on: boolean) => setChosen((prev) => (on ? [...prev, id] : prev.filter((item) => item !== id)));
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
+    if (picking && chosen.length === 0) return void toast.error("Escolha pelo menos um funcionário para receber o aviso.");
     setPending(true);
     try {
       const notice = { ...form, title: form.title.trim(), body: form.body.trim() };
-      await publishNotice(session, { ...notice, audience }, activeIds);
+      await publishNotice(session, { ...notice, audience, ...(picking ? { recipients: chosen } : {}) }, activeIds);
       toast.success(
         audience === "clientes"
           ? "Aviso publicado para os clientes (aparece no painel de quem tem conta)."
           : audience === "todos"
             ? "Aviso publicado para a equipe e para os clientes."
-            : "Aviso publicado. A equipe foi notificada.",
+            : picking
+              ? `Aviso publicado para ${chosen.length} funcionário(s).`
+              : "Aviso publicado. A equipe foi notificada.",
       );
       if (toTeam && alsoSms && withPhone.length > 0) {
         // O aviso ja esta publicado: uma falha no SMS e informada, mas nao desfaz a publicacao.
@@ -89,6 +97,40 @@ function NoticeForm({ onDone }: { onDone: () => void }) {
           </Select>
         )}
       </Field>
+      {picking && (
+        <fieldset className="grid gap-2 rounded-lg border bg-muted/30 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <legend className="text-sm font-medium">
+              Funcionários <span className="font-normal text-muted-foreground">· {chosen.length} de {others.length} escolhido(s)</span>
+            </legend>
+            <div className="flex gap-3 text-xs">
+              <button type="button" className="text-primary underline-offset-4 hover:underline" onClick={() => setChosen(others.map((member) => member.id))}>
+                Selecionar todos
+              </button>
+              <button type="button" className="text-muted-foreground underline-offset-4 hover:underline" onClick={() => setChosen([])}>
+                Limpar
+              </button>
+            </div>
+          </div>
+          {others.length === 0 ? (
+            <p className="text-sm text-muted-foreground">Não há outros funcionários ativos. Cadastre a equipe em Equipe.</p>
+          ) : (
+            <div className="grid max-h-56 gap-1 overflow-y-auto pr-1">
+              {others.map((member) => (
+                <label key={member.id} className={cn("flex cursor-pointer items-center gap-2.5 rounded-md border bg-background px-2.5 py-1.5 text-sm", chosen.includes(member.id) && "border-primary/60 bg-accent/40")}>
+                  <Checkbox checked={chosen.includes(member.id)} onCheckedChange={(value) => toggle(member.id, value === true)} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-medium">{member.name}</span>
+                    <span className="block truncate text-xs text-muted-foreground">{memberTitle(member)}</span>
+                  </span>
+                  {member.phone ? <Badge variant="secondary">Celular</Badge> : <span className="text-xs text-muted-foreground">sem celular</span>}
+                </label>
+              ))}
+            </div>
+          )}
+          <p className="text-xs text-muted-foreground">Você sempre vê os avisos que publica. A gestão (administrador e gerente) acompanha todos os avisos.</p>
+        </fieldset>
+      )}
       <Field label="Título">{(id) => <Input id={id} required maxLength={80} value={form.title} onChange={(e) => set({ title: e.target.value })} />}</Field>
       <Field label="Mensagem">
         {(id) => <Textarea id={id} rows={5} required value={form.body} onChange={(e) => set({ body: e.target.value })} />}
@@ -114,11 +156,13 @@ function NoticeForm({ onDone }: { onDone: () => void }) {
       </div>
       {toTeam && (
         <Field
-          label="Enviar também por SMS (equipe)"
+          label={picking ? "Enviar também por SMS (escolhidos)" : "Enviar também por SMS (equipe)"}
           hint={
             withPhone.length > 0
-              ? `${withPhone.length} pessoa(s) da equipe com celular cadastrado receberão o aviso por SMS.`
-              : "Ninguém da equipe tem celular cadastrado (Equipe → coluna Celular)."
+              ? `${withPhone.length} pessoa(s) ${picking ? "escolhida(s)" : "da equipe"} com celular cadastrado receberão o aviso por SMS.`
+              : picking
+                ? "Nenhum dos escolhidos tem celular cadastrado (Equipe → coluna Celular)."
+                : "Ninguém da equipe tem celular cadastrado (Equipe → coluna Celular)."
           }
         >
           {(id) => <Switch id={id} checked={alsoSms} disabled={withPhone.length === 0} onCheckedChange={setAlsoSms} />}
@@ -203,7 +247,9 @@ export default function NoticesPage() {
   const [digesting, setDigesting] = useState(false);
 
   const team = members.filter((member) => member.active);
-  const notices = [...data].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.createdAt - a.createdAt);
+  const notices = data
+    .filter((notice) => noticeVisible(notice, uid, isAdmin))
+    .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.createdAt - a.createdAt);
 
   const act = (action: Promise<void>, message?: string) =>
     action.then(
@@ -215,7 +261,13 @@ export default function NoticesPage() {
   async function sendTodayDigest() {
     const today = dateInSaoPaulo(Date.now());
     const todays = notices.filter((notice) => dateInSaoPaulo(notice.createdAt) === today);
-    const targets = team.filter((member) => member.phone).map((member) => ({ to: member.phone as string, text: noticesMessage(session.clinic.name, todays) }));
+    // Cada pessoa recebe so os avisos que sao para ela (os de funcionarios escolhidos nao vao para os demais).
+    const targets = team
+      .filter((member) => member.phone)
+      .flatMap((member) => {
+        const mine = todays.filter((notice) => noticeIsFor(notice, member.id));
+        return mine.length ? [{ to: member.phone as string, text: noticesMessage(session.clinic.name, mine) }] : [];
+      });
     if (todays.length === 0) return toast.info("Nenhum aviso foi publicado hoje.");
     if (targets.length === 0) return toast.info("Ninguém da equipe tem celular cadastrado (Equipe → coluna Celular).");
     setDigesting(true);
@@ -246,8 +298,10 @@ export default function NoticesPage() {
         <div className="grid gap-3">
           {notices.map((notice) => {
             const read = !!notice.readBy?.[uid];
-            const readers = team.filter((member) => notice.readBy?.[member.id]);
-            const waiting = team.filter((member) => !notice.readBy?.[member.id]);
+            // Em aviso para funcionarios escolhidos, so eles contam para "lido por".
+            const audience = notice.recipients ? team.filter((member) => notice.recipients?.[member.id]) : team;
+            const readers = audience.filter((member) => notice.readBy?.[member.id]);
+            const waiting = audience.filter((member) => !notice.readBy?.[member.id]);
             return (
               <Card key={notice.id} className={cn(PRIORITY[notice.priority].card, !read && "bg-accent/40")}>
                 <CardHeader>
@@ -258,6 +312,11 @@ export default function NoticesPage() {
                       {PRIORITY[notice.priority].label}
                     </Badge>
                     {!read && <Badge>Novo</Badge>}
+                    {notice.recipients && (
+                      <Badge variant="secondary" title={team.filter((member) => notice.recipients?.[member.id]).map((member) => member.name).join(", ")}>
+                        Para {Object.keys(notice.recipients).length} pessoa(s)
+                      </Badge>
+                    )}
                   </CardTitle>
                   <p className="text-xs text-muted-foreground">
                     {notice.authorName} · {formatDateTime(notice.createdAt)}
@@ -281,7 +340,7 @@ export default function NoticesPage() {
                       <Popover>
                         <PopoverTrigger asChild>
                           <Button variant="ghost" size="sm">
-                            Lido por {readers.length} de {team.length}
+                            Lido por {readers.length} de {audience.length}
                           </Button>
                         </PopoverTrigger>
                         <PopoverContent align="end" className="w-60 text-sm">

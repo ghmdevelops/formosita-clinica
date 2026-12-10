@@ -1,9 +1,10 @@
 "use client";
 
-import { BadgeCheck, Link2, UserPlus } from "lucide-react";
+import { BadgeCheck, ChevronRight, Link2, UserPlus } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { useSession } from "@/components/auth-provider";
+import { Hint } from "@/components/hint";
 import { Field, LoadingBlock, SubmitButton } from "@/components/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -15,7 +16,7 @@ import { useClients, useMembers } from "@/hooks/use-clinic";
 import { useList } from "@/hooks/use-realtime";
 import { createClient, linkAccountToClient, releaseAccount } from "@/lib/actions";
 import { errorMessage } from "@/lib/firebase";
-import { formatDateTime } from "@/lib/format";
+import { formatDateTime, formatPhone } from "@/lib/format";
 import { samePhone } from "@/lib/sms";
 import { JOB_TITLES, ROLE_HELP, ROLE_LABEL, jobPreset, type Account, type Role, type WithId } from "@/lib/types";
 
@@ -121,7 +122,7 @@ function LinkDialog({ account, onClose }: { account: WithId<Account> | null; onC
     setPending(true);
     try {
       if (selected === NEW_RECORD) {
-        await createClient(session, account.name, account.phone || "-", account.id);
+        await createClient(session, account.name, account.phone || "-", account.id, { birthDate: account.birthDate, source: account.source });
       } else {
         const client = clients.find((item) => item.id === selected);
         if (!client) throw new Error("Cliente não encontrado.");
@@ -190,55 +191,66 @@ export function AccountsPanel() {
   const staffIds = new Set(members.map((member) => member.id));
   const rows = data.filter((account) => !staffIds.has(account.id)).sort((a, b) => b.createdAt - a.createdAt);
 
+  // Clientes com conta ja aparecem em Clientes (com o selo "Portal"). Aqui fica so a acao rara de transformar
+  // uma dessas contas em acesso da equipe; por isso a lista vem fechada.
   return (
     <Card>
-      <CardHeader>
-        <CardTitle>Pessoas cadastradas</CardTitle>
-        <CardDescription>
-          Clientes que criaram conta pela página da clínica. Eles só veem o próprio painel (agendamentos, histórico e conversa). Libere para a equipe apenas quem
-          precisa usar o sistema.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="grid gap-2">
-        {loading ? (
-          <LoadingBlock />
-        ) : rows.length === 0 ? (
-          <p className="py-4 text-center text-sm text-muted-foreground">Ninguém se cadastrou sozinho ainda.</p>
-        ) : (
-          rows.map((account) => {
-            const record = clients.find((client) => client.id === account.clientId);
-            return (
-              <div key={account.id} className="flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2">
-                <div className="min-w-0 flex-1 text-sm">
-                  <p className="flex flex-wrap items-center gap-1.5 font-medium">
-                    {account.name}
-                    <Badge variant="secondary">{account.provider === "google" ? "Google" : "E-mail"}</Badge>
-                    {record ? (
-                      <Badge variant="outline" className="border-success/40 bg-success/15">
-                        <BadgeCheck /> Ficha: {record.name}
-                      </Badge>
-                    ) : (
-                      <Badge variant="outline">Sem ficha</Badge>
+      <details className="group">
+        <summary className="flex cursor-pointer list-none items-center gap-2 px-4 text-sm font-medium marker:hidden">
+          <ChevronRight className="size-4 shrink-0 transition-transform group-open:rotate-90" />
+          Dar acesso da equipe a quem já tem conta de cliente
+          {rows.length > 0 && <Badge variant="secondary">{rows.length}</Badge>}
+        </summary>
+        <CardHeader className="pt-3">
+          <CardTitle className="sr-only">Contas de clientes</CardTitle>
+          <CardDescription>
+            Quem cria conta pelo site entra direto em <strong>Clientes</strong>.
+            <Hint>Essas pessoas só veem o próprio painel. Use esta lista apenas se uma delas for trabalhar na clínica e precisar entrar no sistema.</Hint>
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="grid gap-2">
+          {loading ? (
+            <LoadingBlock />
+          ) : rows.length === 0 ? (
+            <p className="py-4 text-center text-sm text-muted-foreground">Nenhuma conta de cliente ainda.</p>
+          ) : (
+            rows.map((account) => {
+              const record = clients.find((client) => client.id === account.clientId);
+              return (
+                <div key={account.id} className="grid gap-2 rounded-lg border px-3 py-2 sm:flex sm:flex-wrap sm:items-center">
+                  <div className="min-w-0 text-sm sm:flex-1">
+                    <p className="flex flex-wrap items-center gap-1.5 font-medium">
+                      <span className="min-w-0 wrap-break-word">{account.name}</span>
+                      <Badge variant="secondary">{account.provider === "google" ? "Google" : "E-mail"}</Badge>
+                      {record ? (
+                        <Badge variant="outline" className="max-w-full border-success/40 bg-success/15">
+                          <BadgeCheck /> <span className="truncate">Ficha: {record.name}</span>
+                        </Badge>
+                      ) : (
+                        <Badge variant="outline">Sem ficha</Badge>
+                      )}
+                    </p>
+                    <p className="text-xs wrap-break-word text-muted-foreground">
+                      {account.email}
+                      {account.phone ? ` · ${formatPhone(account.phone)}` : ""} · cadastro em {formatDateTime(account.createdAt)}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {!account.clientId && (
+                      <Button variant="outline" size="sm" onClick={() => setLinking(account)}>
+                        <Link2 /> Vincular ficha
+                      </Button>
                     )}
-                  </p>
-                  <p className="truncate text-xs text-muted-foreground">
-                    {account.email}
-                    {account.phone ? ` · ${account.phone}` : ""} · cadastro em {formatDateTime(account.createdAt)}
-                  </p>
+                    <Button size="sm" onClick={() => setReleasing(account)}>
+                      <UserPlus /> Liberar para a equipe
+                    </Button>
+                  </div>
                 </div>
-                {!account.clientId && (
-                  <Button variant="outline" size="sm" onClick={() => setLinking(account)}>
-                    <Link2 /> Vincular ficha
-                  </Button>
-                )}
-                <Button size="sm" onClick={() => setReleasing(account)}>
-                  <UserPlus /> Liberar para a equipe
-                </Button>
-              </div>
-            );
-          })
-        )}
-      </CardContent>
+              );
+            })
+          )}
+        </CardContent>
+      </details>
 
       <ReleaseDialog key={releasing?.id ?? "release"} account={releasing} onClose={() => setReleasing(null)} />
       <LinkDialog key={linking?.id ?? "link"} account={linking} onClose={() => setLinking(null)} />

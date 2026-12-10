@@ -1,7 +1,8 @@
 "use client";
 
-import { Plus, Sparkles, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { Plus, Search, Sparkles, Trash2 } from "lucide-react";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useState } from "react";
 import { toast } from "sonner";
 import { useSession } from "@/components/auth-provider";
 import {
@@ -17,14 +18,18 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { CatalogImport } from "@/components/catalog-import";
+import { SearchSelect } from "@/components/search-select";
+import { ResourcesManager } from "@/components/resources-manager";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { useProcedures, useProducts } from "@/hooks/use-clinic";
+import { useProcedures, useProducts, useResources } from "@/hooks/use-clinic";
 import { useById } from "@/hooks/use-realtime";
 import { logAudit, removeItem, saveItem } from "@/lib/actions";
+import { PROCEDURE_CATEGORIES, catalogKey } from "@/lib/catalog";
 import { errorMessage } from "@/lib/firebase";
 import { formatMoney } from "@/lib/format";
 import { LOCK_MINUTES } from "@/lib/schedule";
@@ -43,13 +48,17 @@ function ProcedureForm({ procedure, onDone }: { procedure: WithId<Procedure> | n
   const session = useSession();
   const { base } = session;
   const { products } = useProducts();
+  const { resources } = useResources();
   const productsById = useById(products);
+  const [resourceIds, setResourceIds] = useState<string[]>(procedure?.resourceIds ?? []);
   const [form, setForm] = useState({
     name: procedure?.name ?? "",
     category: procedure?.category ?? "",
     durationMin: procedure?.durationMin ?? 60,
     price: procedure?.price ?? 0,
     description: procedure?.description ?? "",
+    photoUrl: procedure?.photoUrl ?? "",
+    beforeAfterUrl: procedure?.beforeAfterUrl ?? "",
     active: procedure?.active ?? true,
   });
   const [materials, setMaterials] = useState(() =>
@@ -71,9 +80,21 @@ function ProcedureForm({ procedure, onDone }: { procedure: WithId<Procedure> | n
     event.preventDefault();
     setPending(true);
     try {
-      const { description, ...rest } = form;
-      const data: Procedure = { ...rest, name: form.name.trim(), category: form.category.trim() || "Geral", ...(description.trim() ? { description: description.trim() } : {}) };
+      const { description, photoUrl, beforeAfterUrl, ...rest } = form;
+      for (const link of [photoUrl, beforeAfterUrl]) {
+        if (link.trim() && !/^https:\/\/\S+$/i.test(link.trim())) throw new Error("O link da imagem precisa começar com https:// (cole o endereço da imagem).");
+      }
+      const data: Procedure = {
+        ...rest,
+        name: form.name.trim(),
+        category: form.category.trim() || "Geral",
+        ...(description.trim() ? { description: description.trim() } : {}),
+        ...(photoUrl.trim() ? { photoUrl: photoUrl.trim() } : {}),
+        ...(beforeAfterUrl.trim() ? { beforeAfterUrl: beforeAfterUrl.trim() } : {}),
+      };
       if (Object.keys(materialMap).length) data.materials = materialMap;
+      const usable = resourceIds.filter((id) => resources.some((item) => item.id === id));
+      if (usable.length) data.resourceIds = usable;
       await saveItem(`${base}/procedures`, procedure?.id ?? null, data);
       if (procedure && procedure.price !== data.price) {
         logAudit(session, { action: "Alterou o preço", target: data.name, detail: `${formatMoney(procedure.price)} -> ${formatMoney(data.price)}` });
@@ -107,7 +128,14 @@ function ProcedureForm({ procedure, onDone }: { procedure: WithId<Procedure> | n
         </div>
         <Field label="Categoria">
           {(id) => (
-            <Input id={id} placeholder="Facial, Corporal..." value={form.category} onChange={(e) => set({ category: e.target.value })} />
+            <>
+              <Input id={id} list="categorias-procedimento" placeholder="Facial, Corporal..." value={form.category} onChange={(e) => set({ category: e.target.value })} />
+              <datalist id="categorias-procedimento">
+                {PROCEDURE_CATEGORIES.map((category) => (
+                  <option key={category} value={category} />
+                ))}
+              </datalist>
+            </>
           )}
         </Field>
         <Field label="Duração">
@@ -148,20 +176,17 @@ function ProcedureForm({ procedure, onDone }: { procedure: WithId<Procedure> | n
         {products.length === 0 && <p className="text-xs text-muted-foreground">Cadastre produtos no estoque para vinculá-los aqui.</p>}
         {materials.map((row, index) => (
           <div key={index} className="flex items-center gap-2">
-            <Select value={row.productId} onValueChange={(productId) => setMaterial(index, { productId })}>
-              <SelectTrigger className="min-w-0 flex-1" aria-label="Produto">
-                <SelectValue placeholder="Produto" />
-              </SelectTrigger>
-              <SelectContent>
-                {products
-                  .filter((p) => p.id === row.productId || !materials.some((other) => other.productId === p.id))
-                  .map((product) => (
-                    <SelectItem key={product.id} value={product.id}>
-                      {product.name} ({product.unit})
-                    </SelectItem>
-                  ))}
-              </SelectContent>
-            </Select>
+            <SearchSelect
+              className="min-w-0 flex-1"
+              aria-label="Produto"
+              value={row.productId}
+              onChange={(productId) => setMaterial(index, { productId })}
+              placeholder="Buscar produto"
+              searchPlaceholder="Digite o nome do produto"
+              options={products
+                .filter((p) => p.id === row.productId || !materials.some((other) => other.productId === p.id))
+                .map((product) => ({ value: product.id, label: product.name, hint: product.unit }))}
+            />
             <Input
               inputMode="decimal"
               className="w-20"
@@ -186,6 +211,42 @@ function ProcedureForm({ procedure, onDone }: { procedure: WithId<Procedure> | n
           </p>
         )}
       </div>
+
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Foto (link da imagem)" hint="Aparece no agendamento online. Ex.: https://...">
+          {(id) => <Input id={id} type="url" inputMode="url" placeholder="https://" value={form.photoUrl} onChange={(e) => set({ photoUrl: e.target.value })} />}
+        </Field>
+        <Field label="Antes e depois (link da imagem)" hint="Mostrado quando o cliente escolhe este procedimento.">
+          {(id) => <Input id={id} type="url" inputMode="url" placeholder="https://" value={form.beforeAfterUrl} onChange={(e) => set({ beforeAfterUrl: e.target.value })} />}
+        </Field>
+      </div>
+
+      {resources.length > 0 && (
+        <div className="grid gap-2 rounded-lg border bg-muted/40 p-3">
+          <div>
+            <p className="text-sm font-medium">Usa sala ou equipamento</p>
+            <p className="text-xs text-muted-foreground">Enquanto este procedimento acontece, o que estiver marcado fica ocupado para os outros atendimentos.</p>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {resources
+              .filter((item) => item.active || resourceIds.includes(item.id))
+              .map((item) => {
+                const on = resourceIds.includes(item.id);
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => setResourceIds((prev) => (on ? prev.filter((id) => id !== item.id) : [...prev, item.id]))}
+                    className={on ? "rounded-full border border-primary bg-primary px-3 py-1 text-sm text-primary-foreground" : "rounded-full border bg-background px-3 py-1 text-sm text-muted-foreground"}
+                  >
+                    {item.name}
+                  </button>
+                );
+              })}
+          </div>
+        </div>
+      )}
 
       <Field label="Disponível para agendamento">
         {(id) => <Switch id={id} checked={form.active} onCheckedChange={(active) => set({ active })} />}
@@ -220,10 +281,21 @@ function ProceduresContent() {
   const { products } = useProducts();
   const productsById = useById(products);
   const [editing, setEditing] = useState<WithId<Procedure> | "new" | null>(null);
+  const params = useSearchParams();
+  const [query, setQuery] = useState(params.get("q") ?? "");
+  const [categoryFilter, setCategoryFilter] = useState("todas");
+
+  const categories = [...new Set(procedures.map((item) => item.category).filter(Boolean))].sort((a, b) => a.localeCompare(b, "pt-BR"));
+  const needle = catalogKey(query);
+  const visible = procedures.filter(
+    (item) => (categoryFilter === "todas" || item.category === categoryFilter) && (!needle || catalogKey(`${item.name} ${item.category}`).includes(needle)),
+  );
 
   return (
     <>
       <PageHeader title="Procedimentos" description="Serviços, preços e os materiais que cada um consome do estoque.">
+        <ResourcesManager />
+        <CatalogImport label="Itens comuns de clínica" />
         <Button onClick={() => setEditing("new")}>
           <Plus /> Novo procedimento
         </Button>
@@ -232,8 +304,35 @@ function ProceduresContent() {
       {loading ? (
         <LoadingBlock />
       ) : procedures.length === 0 ? (
-        <EmptyState icon={Sparkles} title="Nenhum procedimento" description="Cadastre os serviços que a clínica oferece." />
+        <EmptyState
+          icon={Sparkles}
+          title="Nenhum procedimento"
+          description="Cadastre os serviços da clínica ou use “Itens comuns de clínica” para começar com uma lista pronta (facial, injetáveis, corporal, depilação, sobrancelhas e cílios), já ligada ao estoque."
+        />
       ) : (
+        <div className="grid gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative min-w-48 flex-1 sm:max-w-sm">
+              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input className="pl-8" placeholder="Buscar procedimento ou categoria" aria-label="Buscar procedimento" value={query} onChange={(event) => setQuery(event.target.value)} />
+            </div>
+            <Select value={categoryFilter} onValueChange={setCategoryFilter}>
+              <SelectTrigger className="w-52" aria-label="Filtrar por categoria">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="todas">Todas as categorias</SelectItem>
+                {categories.map((category) => (
+                  <SelectItem key={category} value={category}>
+                    {category}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <span className="text-sm text-muted-foreground">
+              {visible.length} de {procedures.length}
+            </span>
+          </div>
         <div className="rounded-xl border bg-card">
           <Table>
             <TableHeader>
@@ -246,7 +345,7 @@ function ProceduresContent() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {procedures.map((procedure) => (
+              {visible.map((procedure) => (
                 <TableRow key={procedure.id} className="cursor-pointer" onClick={() => setEditing(procedure)}>
                   <TableCell>
                     <span className="font-medium">{procedure.name}</span>
@@ -267,6 +366,8 @@ function ProceduresContent() {
               ))}
             </TableBody>
           </Table>
+          {visible.length === 0 && <p className="p-6 text-center text-sm text-muted-foreground">Nenhum procedimento encontrado com esse filtro.</p>}
+        </div>
         </div>
       )}
 
@@ -286,7 +387,9 @@ function ProceduresContent() {
 export default function ProceduresPage() {
   return (
     <AdminOnly>
-      <ProceduresContent />
+      <Suspense fallback={null}>
+        <ProceduresContent />
+      </Suspense>
     </AdminOnly>
   );
 }

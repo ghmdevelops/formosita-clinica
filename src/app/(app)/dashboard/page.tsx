@@ -30,7 +30,7 @@ import { seedDemoData } from "@/lib/actions";
 import { earningsByProfessional, incomeBetween, monthlySeries, summarize, topProcedures } from "@/lib/finance";
 import { errorMessage } from "@/lib/firebase";
 import { formatDateLong, formatMoney, monthLabel, monthRange, todayISO } from "@/lib/format";
-import type { Notice, Purchase, Transaction, WithId } from "@/lib/types";
+import { noticeVisible, type Notice, type Purchase, type Transaction, type WithId } from "@/lib/types";
 
 const chartConfig = {
   income: { label: "Receitas", color: "var(--chart-1)" },
@@ -171,11 +171,11 @@ function UnreadNoticesBanner({ unread }: { unread: WithId<Notice>[] }) {
 
 /** Inicio do acesso "apoio" (ex.: faxineira): avisos da equipe e pedido de material, sem dados de clientes. */
 function SupportDashboard() {
-  const { base, uid, name } = useSession();
+  const { base, uid, name, isAdmin } = useSession();
   const [today] = useState(todayISO);
   const { data: notices, loading } = useList<Notice>(`${base}/notices`);
   const sorted = [...notices].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.createdAt - a.createdAt);
-  const unread = sorted.filter((notice) => !notice.readBy?.[uid]);
+  const unread = sorted.filter((notice) => noticeVisible(notice, uid, isAdmin) && !notice.readBy?.[uid]);
 
   return (
     <>
@@ -241,7 +241,7 @@ function ClinicDashboard() {
   const done = visible.filter((item) => item.status === "concluido");
   const myCommission = done.filter((item) => item.professionalId === uid).reduce((sum, item) => sum + (item.commission ?? 0), 0);
   const low = products.filter((item) => item.quantity <= item.minQuantity);
-  const unread = notices.filter((notice) => !notice.readBy?.[uid]).sort((a, b) => b.createdAt - a.createdAt);
+  const unread = notices.filter((notice) => noticeVisible(notice, uid, isAdmin) && !notice.readBy?.[uid]).sort((a, b) => b.createdAt - a.createdAt);
   const ranking = topProcedures(visible);
 
   async function seed() {

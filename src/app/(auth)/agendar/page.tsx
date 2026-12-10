@@ -7,7 +7,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { useAuth } from "@/components/auth-provider";
-import { AuthHeader, AuthTabs, Field, LoadingBlock, Spinner, SubmitButton } from "@/components/shared";
+import { AuthHeader, AuthTabs, Field, LoadingBlock, PhoneInput, Spinner, SubmitButton } from "@/components/shared";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -21,8 +21,11 @@ import { POLICY_VERSION } from "@/lib/brand";
 import { useClinic } from "@/lib/clinic-context";
 import { errorMessage, firebase } from "@/lib/firebase";
 import { formatDateLong, formatMoney, nowTime, todayISO } from "@/lib/format";
+import { timeOffRanges } from "@/lib/agenda-rules";
 import { addMinutes, availableStarts, rangesFromLockKeys } from "@/lib/schedule";
 import { isValidPhone } from "@/lib/sms";
+import { StepIndicator } from "@/components/booking-steps";
+import { ProcedurePicker, safeImage } from "@/components/chat/procedure-picker";
 import { PixQr } from "@/components/pix-qr";
 import { SOURCE_OPTIONS, type Account, type PublicBooking } from "@/lib/types";
 
@@ -60,6 +63,7 @@ function BookingForm({ clinicId, defaultSource, defaultProcedure }: { clinicId: 
 
   const info = pub.data;
   const slots = useValue<Record<string, Record<string, string>>>(date ? `clinics/${clinicId}/slots/${date}` : null);
+  const resourceSlots = useValue<Record<string, Record<string, string>>>(date ? `clinics/${clinicId}/resourceSlots/${date}` : null);
 
   const name = typed.name ?? account.data?.name ?? profile?.name ?? "";
   const phone = typed.phone ?? account.data?.phone ?? "";
@@ -83,7 +87,11 @@ function BookingForm({ clinicId, defaultSource, defaultProcedure }: { clinicId: 
                 close: info.closeTime,
                 slotMinutes: info.slotMinutes,
                 durationMin: procedure.durationMin,
-                busy: rangesFromLockKeys(Object.keys(slots.data?.[item.id] ?? {})),
+                busy: [
+                  ...rangesFromLockKeys(Object.keys(slots.data?.[item.id] ?? {})),
+                  ...timeOffRanges((info.timeOff ?? []).map((off) => ({ ...off, kind: "bloqueio" as const })), item.id, date),
+                  ...(procedure.resourceIds ?? []).flatMap((resourceId) => rangesFromLockKeys(Object.keys(resourceSlots.data?.[resourceId] ?? {}))),
+                ],
                 notBefore: date === today ? notBeforeToday : undefined,
               }),
             ),
@@ -94,6 +102,14 @@ function BookingForm({ clinicId, defaultSource, defaultProcedure }: { clinicId: 
 
   const [waitlisted, setWaitlisted] = useState(false);
   const [joiningWaitlist, setJoiningWaitlist] = useState(false);
+  // Passos: 1 procedimento, 2 dia e horario, 3 seus dados. Vindo da pagina de um procedimento, ja comeca no passo 2.
+  const [stepChoice, setStepChoice] = useState<number | null>(null);
+  const step = stepChoice ?? (defaultProcedure && procedure ? 2 : 1);
+  const goTo = (next: number) => {
+    setError("");
+    setStepChoice(next);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
 
   /** Sem horario livre no dia: o cliente entra na lista de espera (usa o nome, o celular e o aceite do formulario). */
   async function joinWaitlist() {
@@ -125,6 +141,9 @@ function BookingForm({ clinicId, defaultSource, defaultProcedure }: { clinicId: 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     setError("");
+    // Enter nos passos 1 e 2 so avanca; o envio acontece no passo 3.
+    if (step === 1) return void (procedure ? goTo(2) : setError("Escolha um procedimento para continuar."));
+    if (step === 2) return void (date && chosenStart ? goTo(3) : setError("Escolha o dia e um horário disponível para continuar."));
     if (trap) {
       // Campo-armadilha preenchido: so robos fazem isso. Fingimos sucesso e nao gravamos nada.
       setSent({ procedureName: procedure?.name ?? "", date, start, depositAmount: 0, depositPct: 0 });
@@ -223,6 +242,7 @@ function BookingForm({ clinicId, defaultSource, defaultProcedure }: { clinicId: 
               setStart("");
               setNotes("");
               setConsent(false);
+              setStepChoice(1);
             }}
           >
             Fazer outro pedido
@@ -243,35 +263,76 @@ function BookingForm({ clinicId, defaultSource, defaultProcedure }: { clinicId: 
 
   return (
     <form onSubmit={submit} className="grid gap-5">
+      <StepIndicator steps={["Procedimento", "Dia e horário", "Seus dados"]} current={step} />
+
       {error && (
         <Alert variant="destructive">
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       )}
 
-      <Field label="Procedimento">
-        {(id) => (
-          <Select
-            value={procedureId}
-            onValueChange={(value) => {
-              setProcedureId(value);
-              setStart("");
-            }}
-          >
-            <SelectTrigger id={id} className="h-11 w-full">
-              <SelectValue placeholder="Escolha o procedimento" />
-            </SelectTrigger>
-            <SelectContent>
-              {procedures.map((item) => (
-                <SelectItem key={item.id} value={item.id}>
-                  {item.name} · {item.durationMin} min · {formatMoney(item.price)}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        )}
-      </Field>
+      {step === 1 && (
+        <section className="grid gap-4">
+          <h2 className="font-heading text-lg font-semibold">Qual procedimento você quer?</h2>
+          {procedures.length === 0 ? (
+            <p className="text-sm text-muted-foreground">Nenhum procedimento disponível para agendamento online no momento. Fale com a recepção.</p>
+          ) : (
+            <ProcedurePicker
+              procedures={procedures}
+              showSearch
+              selectedId={procedureId}
+              onPick={(item) => {
+                setProcedureId(item.id);
+                setStart("");
+              }}
+            />
+          )}
+          {procedure && (
+            <article className="grid gap-3 rounded-2xl border bg-card p-4">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h3 className="font-heading text-base font-semibold">{procedure.name}</h3>
+                <p className="text-sm text-muted-foreground">
+                  {procedure.durationMin} min{procedure.price > 0 ? <> · <strong className="text-foreground">{formatMoney(procedure.price)}</strong></> : ""}
+                </p>
+              </div>
+              {safeImage(procedure.beforeAfterUrl) && (
+                <figure className="grid gap-1">
+                  {/* eslint-disable-next-line @next/next/no-img-element -- links externos cadastrados pela clinica */}
+                  <img src={safeImage(procedure.beforeAfterUrl)} alt={`Antes e depois: ${procedure.name}`} loading="lazy" referrerPolicy="no-referrer" className="max-h-72 w-full rounded-xl object-cover" />
+                  <figcaption className="text-xs text-muted-foreground">Antes e depois. Os resultados variam de pessoa para pessoa.</figcaption>
+                </figure>
+              )}
+              {!safeImage(procedure.beforeAfterUrl) && safeImage(procedure.photoUrl) && (
+                // eslint-disable-next-line @next/next/no-img-element -- links externos cadastrados pela clinica
+                <img src={safeImage(procedure.photoUrl)} alt={procedure.name} loading="lazy" referrerPolicy="no-referrer" className="max-h-72 w-full rounded-xl object-cover" />
+              )}
+              {procedure.description && <p className="text-sm leading-relaxed whitespace-pre-line text-muted-foreground">{procedure.description}</p>}
+            </article>
+          )}
+          <Button type="button" className="h-11 text-base" disabled={!procedure} onClick={() => goTo(2)}>
+            Continuar
+          </Button>
+        </section>
+      )}
 
+      {step >= 2 && procedure && (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border bg-card px-3 py-2 text-sm">
+          <span className="min-w-0 flex-1">
+            <strong>{procedure.name}</strong>
+            <span className="text-muted-foreground">
+              {" "}
+              · {procedure.durationMin} min{procedure.price > 0 ? ` · ${formatMoney(procedure.price)}` : ""}
+              {step === 3 && date && chosenStart ? ` · ${formatDateLong(date)} às ${chosenStart}` : ""}
+            </span>
+          </span>
+          <Button type="button" variant="ghost" size="sm" onClick={() => goTo(step === 3 ? 2 : 1)}>
+            {step === 3 ? "Trocar horário" : "Trocar"}
+          </Button>
+        </div>
+      )}
+
+      {step === 2 && (
+      <div className="grid gap-5">
       {professionals.length > 1 && (
         <Field label="Profissional (opcional)">
           {(id) => (
@@ -364,7 +425,19 @@ function BookingForm({ clinicId, defaultSource, defaultProcedure }: { clinicId: 
         </p>
       )}
 
-      <div className="grid gap-5 border-t pt-5">
+      <div className="flex gap-2">
+        <Button type="button" variant="outline" className="h-11" onClick={() => goTo(1)}>
+          Voltar
+        </Button>
+        <Button type="button" className="h-11 flex-1 text-base" disabled={!date || !chosenStart} onClick={() => goTo(3)}>
+          Continuar
+        </Button>
+      </div>
+      </div>
+      )}
+
+      {step === 3 && (
+      <div className="grid gap-5">
         <Field label="Seu nome">
           {(id) => (
             <Input id={id} autoComplete="name" required className="h-11" value={name} onChange={(e) => setTyped({ ...typed, name: e.target.value })} />
@@ -372,13 +445,9 @@ function BookingForm({ clinicId, defaultSource, defaultProcedure }: { clinicId: 
         </Field>
         <Field label="Celular (WhatsApp)">
           {(id) => (
-            <Input
+            <PhoneInput
               id={id}
-              type="tel"
-              autoComplete="tel"
-              placeholder="(11) 90000-0000"
               required
-              maxLength={20}
               className="h-11"
               value={phone}
               onChange={(e) => setTyped({ ...typed, phone: e.target.value })}
@@ -432,11 +501,17 @@ function BookingForm({ clinicId, defaultSource, defaultProcedure }: { clinicId: 
           </Label>
         </div>
 
-        <SubmitButton pending={pending} className="h-11 w-full text-base">
-          Enviar pedido de agendamento
-        </SubmitButton>
+        <div className="flex gap-2">
+          <Button type="button" variant="outline" className="h-11" onClick={() => goTo(2)}>
+            Voltar
+          </Button>
+          <SubmitButton pending={pending} className="h-11 flex-1 text-base">
+            Enviar pedido de agendamento
+          </SubmitButton>
+        </div>
         <p className="text-center text-xs text-muted-foreground">Enviar não confirma o horário: a clínica entra em contato para confirmar.</p>
       </div>
+      )}
     </form>
   );
 }
@@ -451,7 +526,7 @@ function BookingPageContent() {
   return (
     <>
       <AuthTabs active="agendar" />
-      <AuthHeader title="Agendar consulta" description="Escolha o procedimento, o dia e um horário livre. A clínica confirma com você." />
+      <AuthHeader title="Agendar consulta" description="Em 3 passos: procedimento, dia e horário, e seus dados. A clínica confirma com você." />
       <div className="mt-8">
         {loading ? (
           <LoadingBlock />

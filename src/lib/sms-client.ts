@@ -35,7 +35,7 @@ export async function sendSms(session: Session, kind: SmsKind, messages: { to: s
 /** Mostra o resultado de um envio em lote como aviso na tela. */
 export function reportSmsResult(result: SmsResult): void {
   if (!result.configured) {
-    toast.error("O envio automático de SMS ainda não está configurado no servidor (veja o README: variáveis TWILIO_*).");
+    toast.error("O envio automático de SMS ainda não foi ativado (falta o provedor: variáveis TWILIO_* no servidor). Use o envio individual, que abre o WhatsApp com a mensagem pronta.");
   } else if (result.failed.length > 0) {
     toast.warning(`${result.sent} SMS enviado(s); ${result.failed.length} falharam: ${result.failed[0].error}`);
   } else {
@@ -48,16 +48,27 @@ export function smsLink(phone: string, text: string): string {
   return `sms:${toE164BR(phone) ?? phone}?&body=${encodeURIComponent(text)}`;
 }
 
+/** Conversa do WhatsApp (app no celular ou WhatsApp Web no computador) com a mensagem pronta. */
+export function whatsappLinkTo(phone: string, text: string): string {
+  const digits = (toE164BR(phone) ?? phone).replace(/\D/g, "");
+  return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`;
+}
+
 export type SingleSmsOutcome = "enviado" | "app-aberto";
 
 /**
- * Mensagem para UM destinatario: envia pelo provedor; se nao houver provedor configurado, abre o app de
- * mensagens do aparelho com o texto pronto (a pessoa so toca em enviar).
+ * Mensagem para UM destinatario: envia por SMS pelo provedor; se o servidor ainda nao tem provedor de SMS, abre o
+ * WhatsApp com o texto pronto (funciona no celular e no computador, onde um link `sms:` nao faz nada) e copia o texto.
  */
 export async function sendSingleSms(session: Session, kind: SmsKind, to: string, text: string): Promise<SingleSmsOutcome> {
   const result = await sendSms(session, kind, [{ to, text }]);
   if (!result.configured) {
-    window.location.href = smsLink(to, text);
+    const link = whatsappLinkTo(to, text);
+    void navigator.clipboard?.writeText(text).catch(() => undefined);
+    // Se o navegador bloquear a nova aba, o aviso traz um botao para abrir.
+    if (!window.open(link, "_blank", "noopener,noreferrer")) {
+      toast("O navegador bloqueou a nova aba.", { action: { label: "Abrir WhatsApp", onClick: () => window.open(link, "_blank", "noopener,noreferrer") } });
+    }
     return "app-aberto";
   }
   if (result.failed.length) throw new Error(result.failed[0].error);

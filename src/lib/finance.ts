@@ -4,21 +4,26 @@ import type { Appointment, PaymentMethod, StockMovement, Transaction } from "./t
 export interface FinanceSummary {
   income: number;
   expense: number;
+  /** Taxas de maquininha sobre as receitas recebidas no cartao (ja descontadas do lucro). */
+  fees: number;
   profit: number;
   receivable: number;
   payable: number;
 }
 
 export function summarize(transactions: Transaction[]): FinanceSummary {
-  const s: FinanceSummary = { income: 0, expense: 0, profit: 0, receivable: 0, payable: 0 };
+  const s: FinanceSummary = { income: 0, expense: 0, fees: 0, profit: 0, receivable: 0, payable: 0 };
   for (const t of transactions) {
+    if (t.status === "estornado") continue;
     if (t.type === "receita") {
-      if (t.status === "pago") s.income += t.amount;
-      else s.receivable += t.amount;
+      if (t.status === "pago") {
+        s.income += t.amount;
+        s.fees += t.fee ?? 0;
+      } else s.receivable += t.amount;
     } else if (t.status === "pago") s.expense += t.amount;
     else s.payable += t.amount;
   }
-  s.profit = s.income - s.expense;
+  s.profit = s.income - s.expense - s.fees;
   return s;
 }
 
@@ -398,6 +403,38 @@ export function buildInsights({ today, transactions, appointments, unpaid, stock
   return out.sort((a, b) => TONE_ORDER[a.tone] - TONE_ORDER[b.tone]);
 }
 
+/* ------------------------------- Taxas da maquininha ------------------------------- */
+
+/** Taxa (% sobre o valor) por forma de cartao, como a clinica combinou com a operadora. */
+export interface CardFees {
+  debito?: number;
+  credito1?: number;
+  credito2a6?: number;
+  credito7a12?: number;
+}
+
+/** Em quantos dias o dinheiro cai na conta: debito (padrao D+1) e cada parcela do credito (padrao 30 em 30). */
+export interface CardTerms {
+  debitDays?: number;
+  creditDays?: number;
+}
+
+export const DEFAULT_DEBIT_DAYS = 1;
+export const DEFAULT_CREDIT_DAYS = 30;
+
+/** Percentual de taxa aplicavel a um pagamento. Pix e dinheiro nao tem taxa. */
+export function cardFeePct(method: PaymentMethod | undefined, installments: number | undefined, fees?: CardFees): number {
+  if (method === "debito") return fees?.debito ?? 0;
+  if (method !== "credito") return 0;
+  const count = installments ?? 1;
+  return (count <= 1 ? fees?.credito1 : count <= 6 ? fees?.credito2a6 : fees?.credito7a12) ?? 0;
+}
+
+/** Taxa em centavos sobre o valor do pagamento. */
+export function cardFee(amount: number, method: PaymentMethod | undefined, installments: number | undefined, fees?: CardFees): number {
+  return Math.round((amount * cardFeePct(method, installments, fees)) / 100);
+}
+
 /* ---------------------------------- Parcelamento ---------------------------------- */
 
 export interface Installments {
@@ -427,7 +464,7 @@ export function installmentsError(amount: number, installments: Installments | n
 export interface CashFlowMonth {
   /** "yyyy-MM" */
   month: string;
-  /** Parcelas de cartao de credito que ainda vao cair (cada parcela cai 30 dias apos a anterior). */
+  /** Valores da maquininha que ainda vao cair (parcelas do credito e debito recente), ja sem as taxas. */
   cardIn: number;
   /** Contas a receber (lancamentos pendentes + atendimentos concluidos sem pagamento). */
   receivable: number;
@@ -438,15 +475,19 @@ export interface CashFlowMonth {
 }
 
 /**
- * Projecao dos proximos meses. Premissa: o cartao de credito liquida em D+30 por parcela (a vista = 1 parcela);
- * pix, debito e dinheiro ja entraram no caixa. Pendentes vencidos entram no mes atual.
+ * Projecao dos proximos meses. Premissa (ajustavel em `terms`): o credito liquida a cada 30 dias por parcela (a vista = 1
+ * parcela) e o debito em D+1, sempre sem a taxa da maquininha gravada em cada pagamento; pix e dinheiro ja entraram no caixa.
+ * Pendentes vencidos entram no mes atual.
  */
 export function projectCashFlow(
   transactions: Transaction[],
   unpaid: (Billable & Pick<Appointment, "paidAmount">)[],
   today: string,
   months = 6,
+  terms: CardTerms = {},
 ): CashFlowMonth[] {
+  const debitDays = terms.debitDays ?? DEFAULT_DEBIT_DAYS;
+  const creditDays = terms.creditDays ?? DEFAULT_CREDIT_DAYS;
   const start = new Date(Date.UTC(Number(today.slice(0, 4)), Number(today.slice(5, 7)) - 1, 1));
   const rows = new Map<string, CashFlowMonth>();
   for (let i = 0; i < months; i++) {
@@ -460,12 +501,21 @@ export function projectCashFlow(
     if (item.type === "receita" && item.status === "pago" && item.method === "credito") {
       const parcels = Math.max(item.installments ?? 1, 1);
       const value = item.installmentValue ?? item.amount;
+      const feeEach = Math.floor((item.fee ?? 0) / parcels);
       for (let k = 1; k <= parcels; k++) {
-        const arrival = addDaysISO(item.date, 30 * k);
+        const arrival = addDaysISO(item.date, creditDays * k);
         if (arrival > today) {
           const row = rows.get(arrival.slice(0, 7));
-          if (row) row.cardIn += value;
+          // O resto da divisao da taxa fica na ultima parcela.
+          if (row) row.cardIn += value - feeEach - (k === parcels ? (item.fee ?? 0) - feeEach * parcels : 0);
         }
+      }
+    }
+    if (item.type === "receita" && item.status === "pago" && item.method === "debito") {
+      const arrival = addDaysISO(item.date, debitDays);
+      if (arrival > today) {
+        const row = rows.get(arrival.slice(0, 7));
+        if (row) row.cardIn += item.amount - (item.fee ?? 0);
       }
     }
     if (item.status === "pendente") {
@@ -479,4 +529,65 @@ export function projectCashFlow(
   const now = rows.get(current);
   if (now) now.receivable += unpaid.reduce((sum, item) => sum + amountRemaining(item), 0);
   return [...rows.values()].map((row) => ({ ...row, net: row.cardIn + row.receivable - row.payable }));
+}
+
+/* ------------------------------ Rentabilidade por procedimento ------------------------------ */
+
+export interface ProcedureProfit {
+  id: string;
+  name: string;
+  category: string;
+  count: number;
+  revenue: number;
+  /** Custo dos materiais pelo custo atual de cada produto da ficha do procedimento. */
+  material: number;
+  commission: number;
+  /** Taxas de cartao dos pagamentos desses atendimentos. */
+  fees: number;
+  profit: number;
+  /** Lucro sobre a receita, em % (uma casa decimal; 0 quando nao ha receita). */
+  marginPct: number;
+  /** Lucro medio por atendimento. */
+  perSession: number;
+}
+
+/** Lucro de cada procedimento nos atendimentos concluidos: receita - material - comissao - taxas de cartao. Do mais lucrativo ao menos. */
+export function profitByProcedure(
+  appointments: (Appointment & { id: string })[],
+  procedures: { id: string; name: string; category?: string; materials?: Record<string, number> }[],
+  productCosts: Map<string, number>,
+  feeByAppointment: Map<string, number> = new Map(),
+): ProcedureProfit[] {
+  const byId = new Map(procedures.map((procedure) => [procedure.id, procedure]));
+  const rows = new Map<string, ProcedureProfit>();
+  for (const item of appointments) {
+    if (item.status !== "concluido") continue;
+    const procedure = byId.get(item.procedureId);
+    const material = Object.entries(procedure?.materials ?? {}).reduce((sum, [productId, quantity]) => sum + Math.round((productCosts.get(productId) ?? 0) * quantity), 0);
+    const row = rows.get(item.procedureId) ?? {
+      id: item.procedureId,
+      name: procedure?.name ?? item.procedureName,
+      category: procedure?.category?.trim() || "Outros",
+      count: 0,
+      revenue: 0,
+      material: 0,
+      commission: 0,
+      fees: 0,
+      profit: 0,
+      marginPct: 0,
+      perSession: 0,
+    };
+    row.count += 1;
+    row.revenue += item.price;
+    row.material += material;
+    row.commission += item.commission ?? 0;
+    row.fees += feeByAppointment.get(item.id) ?? 0;
+    rows.set(item.procedureId, row);
+  }
+  return [...rows.values()]
+    .map((row) => {
+      const profit = row.revenue - row.material - row.commission - row.fees;
+      return { ...row, profit, marginPct: row.revenue > 0 ? Math.round((profit / row.revenue) * 1000) / 10 : 0, perSession: Math.round(profit / row.count) };
+    })
+    .sort((a, b) => b.profit - a.profit);
 }

@@ -5,7 +5,7 @@ import { sendMany, smsConfigured } from "@/lib/server/sms";
 import { SITE_URL } from "@/lib/brand";
 import { agendaMessage, confirmUrl, dateInSaoPaulo, delinquencyMessage, delinquencyPlan, noticesMessage, reminderMessage, toE164BR, type OverdueItem } from "@/lib/sms";
 import { isBlocking } from "@/lib/schedule";
-import type { Appointment, Client, Clinic, ConfirmLink, Member, Notice } from "@/lib/types";
+import { noticeIsFor, type Appointment, type Client, type Clinic, type ConfirmLink, type Member, type Notice } from "@/lib/types";
 
 /**
  * SMS automatico do dia: cada profissional recebe a propria agenda, todos recebem os avisos publicados hoje e
@@ -41,7 +41,10 @@ async function digestClinic(clinicId: string, idToken: string, today: string) {
 
   const todays = Object.values(notices ?? {}).filter((notice) => dateInSaoPaulo(notice.createdAt) === today);
   const avisos = todays.length
-    ? withPhone.map(([, member]) => ({ to: member.phone as string, text: noticesMessage(info.name, todays) }))
+    ? withPhone.flatMap(([uid, member]) => {
+        const mine = todays.filter((notice) => noticeIsFor(notice, uid));
+        return mine.length ? [{ to: member.phone as string, text: noticesMessage(info.name, mine) }] : [];
+      })
     : [];
 
   // Inadimplencia: pagamento de dia anterior ainda em aberto. Cada pendencia e avisada uma vez por dia

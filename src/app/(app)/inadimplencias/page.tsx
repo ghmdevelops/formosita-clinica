@@ -75,7 +75,7 @@ function DelinquencyContent() {
     }
     try {
       const outcome = await sendSingleSms(session, "cliente", phone, text);
-      toast.success(outcome === "enviado" ? "SMS de cobrança enviado." : "Abrimos o app de mensagens com o texto pronto.");
+      toast.success(outcome === "enviado" ? "SMS de cobrança enviado." : "Sem SMS automático ativado: abrimos o WhatsApp com a mensagem pronta (e copiamos o texto). É só enviar.");
     } catch (error) {
       toast.error(errorMessage(error));
     }

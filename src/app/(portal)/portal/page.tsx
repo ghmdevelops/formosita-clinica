@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { StatusBadge } from "@/components/agenda/appointment-details";
 import { ChatPanel } from "@/components/chat-panel";
 import { usePortal } from "@/components/portal-shell";
-import { ConfirmDialog, EmptyState, Field, LoadingBlock, PageHeader, SubmitButton } from "@/components/shared";
+import { ConfirmDialog, EmptyState, Field, LoadingBlock, PageHeader, PhoneInput, SubmitButton } from "@/components/shared";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -138,7 +138,7 @@ function MyData() {
         <form onSubmit={submit} className="grid max-w-md gap-4">
           <Field label="Nome">{(id) => <Input id={id} required minLength={2} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />}</Field>
           <Field label="Celular (WhatsApp)">
-            {(id) => <Input id={id} type="tel" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />}
+            {(id) => <PhoneInput id={id} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />}
           </Field>
           <Field label="E-mail">{(id) => <Input id={id} value={email} disabled readOnly />}</Field>
           <SubmitButton pending={pending} className="justify-self-start">

@@ -188,5 +188,113 @@ test("equipe: admin desativa funcionario e o acesso cai na hora; dono nao perde 
   assert.equal(db.write(pro, { "clinics/c1/clients/cl2": { name: "X" } }), false);
   assert.equal(db.write(owner, { "clinics/c1/info/ownerId": "pro" }), false, "ownerId e imutavel");
   assert.equal(db.write(owner, { "clinics/c1/info/name": "Novo nome" }), true);
-  assert.equal(db.write(owner, { "clinics/c1/members/desk/role": "gerente" }), false, "funcao invalida");
+  assert.equal(db.write(owner, { "clinics/c1/members/desk/role": "dono" }), false, "funcao invalida");
+  assert.equal(db.write(owner, { "clinics/c1/members/desk/role": "gerente" }), true, "gerente e uma funcao valida");
+});
+
+test("perfil: funcionario edita os proprios dados, mas nao cargo, acesso nem comissao", () => {
+  const db = seeded();
+  const base = "clinics/c1/members/pro";
+  assert.equal(db.write(pro, { [`${base}/phone`]: "(11) 90000-0000", [`${base}/address`]: { city: "Sao Paulo", state: "SP" }, [`${base}/bio`]: "Esteticista" }), true);
+  assert.equal(db.write(pro, { [`${base}/role`]: "admin" }), false, "nao muda o proprio cargo");
+  assert.equal(db.write(pro, { [`${base}/commissionPct`]: 90 }), false, "nao muda a propria comissao");
+  assert.equal(db.write(pro, { [`${base}/active`]: false }), false);
+  assert.equal(db.write(pro, { "clinics/c1/members/desk/phone": "1" }), false, "nao edita o perfil de outra pessoa");
+  assert.equal(db.write(pro, { [`${base}/address`]: { city: "x", extra: "y" } }), false, "campos desconhecidos sao recusados");
+  assert.equal(db.write(inactive, { "clinics/c1/members/inactive/phone": "1" }), false, "desativado nao edita");
+  assert.equal(db.write(owner, { [`${base}/phone`]: "(11) 91111-1111" }), true, "admin edita qualquer um");
+});
+
+test("foto de perfil: so a propria pessoa ou o admin, e so JPEG pequeno", () => {
+  const db = seeded();
+  const jpeg = "data:image/jpeg;base64,/9j/4AAQ";
+  assert.equal(db.write(pro, { "clinics/c1/memberPhotos/pro": jpeg }), true);
+  assert.equal(db.write(pro, { "clinics/c1/memberPhotos/desk": jpeg }), false);
+  assert.equal(db.write(pro, { "clinics/c1/memberPhotos/pro": "data:text/html;base64,xxxx" }), false);
+  assert.equal(db.write(owner, { "clinics/c1/memberPhotos/desk": jpeg }), true);
+  assert.equal(db.canRead(desk, "clinics/c1/memberPhotos"), true);
+  assert.equal(db.canRead(stranger, "clinics/c1/memberPhotos"), false);
+});
+
+test("auditoria: membro registra, so o admin le, e a area e limitada", () => {
+  const db = seeded();
+  const entry = (extra: Record<string, unknown> = {}) => ({ at: NOW, userId: "pro", userName: "Pro", action: "Cadastrou cliente", target: "Ana", ...extra });
+  assert.equal(db.write(pro, { "clinics/c1/audit/a1": entry({ area: "Clientes" }) }), true);
+  assert.equal(db.write(pro, { "clinics/c1/audit/a2": entry({ area: "x".repeat(31) }) }), false);
+  assert.equal(db.write(pro, { "clinics/c1/audit/a3": entry({ userId: "owner" }) }), false, "nao registra em nome de outra pessoa");
+  assert.equal(db.canRead(pro, "clinics/c1/audit"), false);
+  assert.equal(db.canRead(owner, "clinics/c1/audit"), true);
+});
+
+test("lixeira: a equipe envia, so a gestao restaura; lancamento nao se apaga, so se estorna", () => {
+  const db = seeded();
+  const item = { collection: "clients", itemId: "cl1", label: "Ana", deletedAt: NOW, deletedBy: "desk", deletedByName: "Desk", data: { name: "Ana" } };
+  assert.equal(db.write(desk, { "clinics/c1/clients/cl1": null, "clinics/c1/trash/clients-cl1": item }), true);
+  assert.equal(db.write(desk, { "clinics/c1/trash/clients-cl1": null }), false, "recepcao nao esvazia a lixeira");
+  assert.equal(db.write(desk, { "clinics/c1/trash/x": { ...item, deletedBy: "owner" } }), false, "nao registra em nome de outra pessoa");
+  assert.equal(db.canRead(desk, "clinics/c1/trash"), false);
+  assert.equal(db.canRead(owner, "clinics/c1/trash"), true);
+  assert.equal(db.write(owner, { "clinics/c1/clients/cl1": { name: "Ana" }, "clinics/c1/trash/clients-cl1": null }), true, "restaurar");
+  assert.equal(db.write(owner, { "clinics/c1/transactions/t1": null }), false, "lancamento nao se apaga");
+  assert.equal(db.write(owner, { "clinics/c1/transactions/t1/status": "estornado" }), true, "mas a gestao pode estornar");
+  assert.equal(db.write(desk, { "clinics/c1/transactions/t1/status": "pago" }), false, "recepcao nao altera lancamento existente");
+});
+
+test("linha do tempo do atendimento: evento e imutavel e so a propria pessoa registra", () => {
+  const db = seeded();
+  const event = (extra: Record<string, unknown> = {}) => ({ at: NOW, by: "desk", byName: "Desk", type: "chegou", ...extra });
+  assert.equal(db.write(desk, { "clinics/c1/appointmentEvents/a1/e1": event() }), true);
+  assert.equal(db.write(desk, { "clinics/c1/appointmentEvents/a1/e1/type": "concluido" }), false, "nao reescreve");
+  assert.equal(db.write(desk, { "clinics/c1/appointmentEvents/a1/e2": event({ by: "pro" }) }), false, "nao registra em nome de outra pessoa");
+  assert.equal(db.write(desk, { "clinics/c1/appointmentEvents/a1/e1": null }), false, "nao apaga");
+  assert.equal(db.canRead(desk, "clinics/c1/appointmentEvents/a1"), true);
+  assert.equal(db.canRead(stranger, "clinics/c1/appointmentEvents/a1"), false);
+});
+
+test("orcamento: o cliente sem login responde uma vez e so dentro da validade", () => {
+  const db = seeded();
+  const quote = { clientName: "Ana", items: { "0": { name: "Limpeza", price: 100 } }, total: 100, validUntil: NOW + 86_400_000, status: "enviado", createdBy: "desk", createdAt: NOW };
+  assert.equal(db.write(desk, { "clinics/c1/quotes/q1": quote }), true);
+  assert.equal(db.canRead(null, "clinics/c1/quotes/q1"), true, "quem tem o link ve");
+  assert.equal(db.canRead(null, "clinics/c1/quotes"), false, "mas a lista nao e publica");
+  assert.equal(db.write(null, { "clinics/c1/quotes/q1/status": "aprovado", "clinics/c1/quotes/q1/response": { choice: "aprovar", at: NOW } }), true);
+  assert.equal(db.write(null, { "clinics/c1/quotes/q1/status": "recusado" }), false, "nao muda de ideia depois");
+  assert.equal(db.write(desk, { "clinics/c1/quotes/q2": { ...quote, validUntil: NOW - 1 } }), true);
+  assert.equal(db.write(null, { "clinics/c1/quotes/q2/status": "aprovado", "clinics/c1/quotes/q2/response": { choice: "aprovar", at: NOW } }), false, "orcamento vencido");
+});
+
+test("caixa: movimentos exigem motivo e, depois de fechado, so a gestao altera", () => {
+  const db = seeded();
+  const key = "clinics/c1/cashDays/2026-12-10_desk";
+  assert.equal(db.write(desk, { [key]: { openedBy: "desk", openedByName: "Desk", openedAt: NOW, openingFloat: 5000 } }), true);
+  assert.equal(db.write(desk, { [`${key}/movements/m1`]: { type: "sangria", amount: 2000, reason: "Levar ao cofre", at: NOW, by: "desk" } }), true);
+  assert.equal(db.write(desk, { [`${key}/movements/m2`]: { type: "sangria", amount: 2000, reason: "x", at: NOW, by: "desk" } }), false, "motivo curto demais");
+  assert.equal(db.write(desk, { [`${key}/closedAt`]: NOW, [`${key}/countedCash`]: 5000 }), true);
+  assert.equal(db.write(desk, { [`${key}/countedCash`]: 9999 }), false, "fechado: ninguem da recepcao altera");
+  assert.equal(db.write(owner, { [`${key}/countedCash`]: 5000 }), true, "a gestao pode corrigir");
+});
+
+test("contas da empresa: so a gestao le e grava", () => {
+  const db = seeded();
+  const bill = { name: "Aluguel", category: "aluguel", amount: 300000, startDate: "2026-12-05", active: true };
+  assert.equal(db.write(owner, { "clinics/c1/bills/b1": bill }), true);
+  assert.equal(db.write(desk, { "clinics/c1/bills/b2": bill }), false);
+  assert.equal(db.canRead(desk, "clinics/c1/bills"), false);
+  assert.equal(db.write(owner, { "clinics/c1/bills/b3": { ...bill, amount: -1 } }), false, "valor negativo");
+});
+
+test("acessos: cada um registra o proprio login, so o admin le; sessao alheia so o admin encerra", () => {
+  const db = seeded();
+  const log = (extra: Record<string, unknown> = {}) => ({ at: NOW, userId: "pro", userName: "Pro", kind: "login", device: "Chrome", ...extra });
+  assert.equal(db.write(pro, { "clinics/c1/accessLog/l1": log() }), true);
+  assert.equal(db.write(pro, { "clinics/c1/accessLog/l2": log({ userId: "owner" }) }), false);
+  assert.equal(db.write(pro, { "clinics/c1/accessLog/l1": null }), false, "nao apaga");
+  assert.equal(db.canRead(pro, "clinics/c1/accessLog"), false);
+  assert.equal(db.canRead(owner, "clinics/c1/accessLog"), true);
+  const session = { startedAt: NOW, lastSeenAt: NOW, device: "Chrome em Windows" };
+  assert.equal(db.write(pro, { "clinics/c1/sessions/pro/s1": session }), true);
+  assert.equal(db.write(desk, { "clinics/c1/sessions/pro/s1/revokedAt": NOW }), false);
+  assert.equal(db.write(owner, { "clinics/c1/sessions/pro/s1/revokedAt": NOW, "clinics/c1/sessions/pro/s1/revokedBy": "owner" }), true);
+  assert.equal(db.canRead(desk, "clinics/c1/sessions/pro"), false);
+  assert.equal(db.canRead(pro, "clinics/c1/sessions/pro"), true);
 });
