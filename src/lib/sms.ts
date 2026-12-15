@@ -2,48 +2,6 @@
 
 const MAX_TEXT = 440;
 
-const GSM_7_BASIC =
-  "@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞ ÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?" +
-  "¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà";
-
-const GSM_7_EXTENDED = new Set(["^", "{", "}", "\\", "[", "~", "]", "|", "€"]);
-
-const ACCENT_MAP: Record<string, string> = {
-  á: "a", à: "a", â: "a", ã: "a", ä: "a", å: "a",
-  Á: "A", À: "A", Â: "A", Ã: "A", Ä: "A", Å: "A",
-  é: "e", è: "e", ê: "e", ë: "e",
-  É: "E", È: "E", Ê: "E", Ë: "E",
-  í: "i", ì: "i", î: "i", ï: "i",
-  Í: "I", Î: "I", Ï: "I",
-  ó: "o", ò: "o", ô: "o", õ: "o", ö: "o", ø: "o",
-  Ó: "O", Ò: "O", Ô: "O", Õ: "O", Ö: "O", Ø: "O",
-  ú: "u", ù: "u", û: "u", ü: "u",
-  Ú: "U", Ù: "U", Û: "U", Ü: "U",
-  ç: "c", Ç: "C",
-  ñ: "n", Ñ: "N",
-  ý: "y", ÿ: "y", Ý: "Y",
-};
-
-/** Converte texto para caracteres suportados em GSM-7 (SMS padrao), removendo acentos e simbolos incompativeis. */
-export function toGsmText(input: string): string {
-  const normalized = input
-    .replace(/[\u2018\u2019]/g, "'")
-    .replace(/[\u201C\u201D]/g, '"')
-    .replace(/[\u2013\u2014]/g, "-")
-    .replace(/\u2026/g, "...")
-    .replace(/[^\n\r]/g, (ch) => ACCENT_MAP[ch] ?? ch)
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "");
-
-  let out = "";
-  for (const ch of normalized) {
-    if (GSM_7_BASIC.includes(ch) || GSM_7_EXTENDED.has(ch)) {
-      out += ch;
-    }
-  }
-  return out;
-}
-
 export const digitsOnly = (value: string): string => value.replace(/\D/g, "");
 
 /** Converte um telefone brasileiro (ou internacional com +) para E.164. Retorna null se nao parecer valido. */
@@ -198,8 +156,8 @@ export function collectionMessage(clinic: string, name: string, procedure: strin
 }
 
 /**
-- Quem recebe o aviso de pagamento em aberto: administracao, gerencia e recepcao veem todos os itens;
-- cada profissional recebe so os atendimentos dele. Retorna um SMS por pessoa com celular cadastrado.
+ * Quem recebe o aviso de pagamento em aberto: administracao, gerencia e recepcao veem todos os itens;
+ * cada profissional recebe so os atendimentos dele. Retorna um SMS por pessoa com celular cadastrado.
  */
 export function delinquencyPlan(
   members: { id: string; phone?: string; role: string; active: boolean }[],
