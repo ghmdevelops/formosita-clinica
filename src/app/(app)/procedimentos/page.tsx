@@ -59,6 +59,12 @@ function ProcedureForm({ procedure, onDone }: { procedure: WithId<Procedure> | n
     description: procedure?.description ?? "",
     photoUrl: procedure?.photoUrl ?? "",
     beforeAfterUrl: procedure?.beforeAfterUrl ?? "",
+    returnDays: procedure?.returnDays ? String(procedure.returnDays) : "",
+    returnLimitDays: procedure?.returnLimitDays ? String(procedure.returnLimitDays) : "",
+    returnNote: procedure?.returnNote ?? "",
+    requiresConsent: procedure?.requiresConsent ?? false,
+    risks: procedure?.risks ?? "",
+    requestOnly: procedure?.requestOnly ?? false,
     active: procedure?.active ?? true,
   });
   const [materials, setMaterials] = useState(() =>
@@ -80,10 +86,15 @@ function ProcedureForm({ procedure, onDone }: { procedure: WithId<Procedure> | n
     event.preventDefault();
     setPending(true);
     try {
-      const { description, photoUrl, beforeAfterUrl, ...rest } = form;
+      const { description, photoUrl, beforeAfterUrl, returnDays, returnLimitDays, returnNote, requiresConsent, risks, ...rest } = form;
       for (const link of [photoUrl, beforeAfterUrl]) {
         if (link.trim() && !/^https:\/\/\S+$/i.test(link.trim())) throw new Error("O link da imagem precisa começar com https:// (cole o endereço da imagem).");
       }
+      const backDays = returnDays.trim() ? Number(returnDays) : 0;
+      const limitDays = returnLimitDays.trim() ? Number(returnLimitDays) : 0;
+      if (returnDays.trim() && (!Number.isInteger(backDays) || backDays < 1 || backDays > 365)) throw new Error("Em quantos dias o cliente deve voltar: um número inteiro de 1 a 365 (ou deixe em branco se não há retorno).");
+      if (returnLimitDays.trim() && (!Number.isInteger(limitDays) || limitDays < 1 || limitDays > 730)) throw new Error("O prazo limite do retorno deve ser um número inteiro de dias (1 a 730).");
+      if (backDays > 0 && limitDays > 0 && limitDays < backDays) throw new Error("O prazo limite não pode ser menor que o dia do retorno.");
       const data: Procedure = {
         ...rest,
         name: form.name.trim(),
@@ -91,6 +102,9 @@ function ProcedureForm({ procedure, onDone }: { procedure: WithId<Procedure> | n
         ...(description.trim() ? { description: description.trim() } : {}),
         ...(photoUrl.trim() ? { photoUrl: photoUrl.trim() } : {}),
         ...(beforeAfterUrl.trim() ? { beforeAfterUrl: beforeAfterUrl.trim() } : {}),
+        ...(backDays > 0 ? { returnDays: backDays, ...(limitDays > 0 ? { returnLimitDays: limitDays } : {}), ...(returnNote.trim() ? { returnNote: returnNote.trim().slice(0, 400) } : {}) } : {}),
+        ...(requiresConsent ? { requiresConsent: true } : {}),
+        ...(risks.trim() ? { risks: risks.trim().slice(0, 2000) } : {}),
       };
       if (Object.keys(materialMap).length) data.materials = materialMap;
       const usable = resourceIds.filter((id) => resources.some((item) => item.id === id));
@@ -158,8 +172,8 @@ function ProcedureForm({ procedure, onDone }: { procedure: WithId<Procedure> | n
       </div>
 
       <div className="grid gap-2 rounded-lg border bg-muted/40 p-3">
-        <div className="flex items-center justify-between gap-2">
-          <div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0 grow basis-48">
             <p className="text-sm font-medium">Materiais consumidos por atendimento</p>
             <p className="text-xs text-muted-foreground">Ao concluir um atendimento, estes itens saem do estoque automaticamente.</p>
           </div>
@@ -167,6 +181,7 @@ function ProcedureForm({ procedure, onDone }: { procedure: WithId<Procedure> | n
             type="button"
             variant="outline"
             size="sm"
+            className="ml-auto"
             disabled={products.length === 0}
             onClick={() => setMaterials((prev) => [...prev, { productId: "", quantity: "1" }])}
           >
@@ -175,9 +190,9 @@ function ProcedureForm({ procedure, onDone }: { procedure: WithId<Procedure> | n
         </div>
         {products.length === 0 && <p className="text-xs text-muted-foreground">Cadastre produtos no estoque para vinculá-los aqui.</p>}
         {materials.map((row, index) => (
-          <div key={index} className="flex items-center gap-2">
+          <div key={index} className="flex flex-wrap items-center gap-2">
             <SearchSelect
-              className="min-w-0 flex-1"
+              className="min-w-0 basis-full sm:flex-1 sm:basis-0"
               aria-label="Produto"
               value={row.productId}
               onChange={(productId) => setMaterial(index, { productId })}
@@ -238,7 +253,7 @@ function ProcedureForm({ procedure, onDone }: { procedure: WithId<Procedure> | n
                     type="button"
                     aria-pressed={on}
                     onClick={() => setResourceIds((prev) => (on ? prev.filter((id) => id !== item.id) : [...prev, item.id]))}
-                    className={on ? "rounded-full border border-primary bg-primary px-3 py-1 text-sm text-primary-foreground" : "rounded-full border bg-background px-3 py-1 text-sm text-muted-foreground"}
+                    className={on ? "max-w-full rounded-full border border-primary bg-primary px-3 py-1 text-sm wrap-anywhere text-primary-foreground" : "max-w-full rounded-full border bg-background px-3 py-1 text-sm wrap-anywhere text-muted-foreground"}
                   >
                     {item.name}
                   </button>
@@ -247,6 +262,53 @@ function ProcedureForm({ procedure, onDone }: { procedure: WithId<Procedure> | n
           </div>
         </div>
       )}
+
+      <div className="grid gap-3 rounded-lg border bg-muted/40 p-3">
+        <div>
+          <p className="text-sm font-medium">Retorno do cliente</p>
+          <p className="text-xs text-muted-foreground">
+            Se este procedimento pede que a pessoa volte (avaliação, revisão), diga em quantos dias e até quando. Ao concluir o atendimento, o retorno entra em Retornos para a equipe marcar. Deixe em branco se não há retorno.
+          </p>
+        </div>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Voltar em (dias)" hint="Ex.: 15 = retorno a partir de 15 dias depois do procedimento.">
+            {(id) => <Input id={id} inputMode="numeric" maxLength={3} placeholder="Sem retorno" value={form.returnDays} onChange={(e) => set({ returnDays: e.target.value.replace(/\D/g, "") })} />}
+          </Field>
+          <Field label="Prazo limite (dias)" hint="Ex.: 30 = até 1 mês depois. Em branco vale 30.">
+            {(id) => <Input id={id} inputMode="numeric" maxLength={3} placeholder="30" disabled={!form.returnDays} value={form.returnLimitDays} onChange={(e) => set({ returnLimitDays: e.target.value.replace(/\D/g, "") })} />}
+          </Field>
+        </div>
+        {form.returnDays && (
+          <Field label="Orientação sobre o retorno (adendo, opcional)" hint="A equipe vê em Retornos e entra no termo de consentimento.">
+            {(id) => <Textarea id={id} rows={2} maxLength={400} value={form.returnNote} onChange={(e) => set({ returnNote: e.target.value })} />}
+          </Field>
+        )}
+      </div>
+
+      <div className="grid gap-3 rounded-lg border bg-muted/40 p-3">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-sm font-medium">Exige termo de consentimento</p>
+            <p className="text-xs text-muted-foreground">
+              O cliente assina antes do procedimento (com data e hora, e foto se quiser) e o termo fica salvo no cadastro dele, para abrir ou baixar em PDF. O texto do termo se edita em Configurações.
+            </p>
+          </div>
+          <Switch aria-label="Exige termo de consentimento" checked={form.requiresConsent} onCheckedChange={(requiresConsent) => set({ requiresConsent })} />
+        </div>
+        <Field label="Riscos e cuidados específicos (opcional)" hint="Entram no item 4 do termo. Ex.: possíveis reações, contraindicações (gestante, alergias), cuidados depois do procedimento.">
+          {(id) => <Textarea id={id} rows={4} maxLength={2000} value={form.risks} onChange={(e) => set({ risks: e.target.value })} />}
+        </Field>
+      </div>
+
+      <div className="flex items-start justify-between gap-3 rounded-lg border bg-muted/40 p-3">
+        <div className="min-w-0">
+          <p className="text-sm font-medium">Só por pedido (a recepção confirma antes)</p>
+          <p className="text-xs text-muted-foreground">
+            Mesmo na faixa em que o site marca na hora (Configurações), este procedimento continua sendo só pedido: a recepção entra em contato para confirmar. Bom para o que precisa de avaliação antes.
+          </p>
+        </div>
+        <Switch aria-label="Só por pedido" checked={form.requestOnly} onCheckedChange={(requestOnly) => set({ requestOnly })} />
+      </div>
 
       <Field label="Disponível para agendamento">
         {(id) => <Switch id={id} checked={form.active} onCheckedChange={(active) => set({ active })} />}
@@ -317,10 +379,10 @@ function ProceduresContent() {
               <Input className="pl-8" placeholder="Buscar procedimento ou categoria" aria-label="Buscar procedimento" value={query} onChange={(event) => setQuery(event.target.value)} />
             </div>
             <Select value={categoryFilter} onValueChange={setCategoryFilter}>
-              <SelectTrigger className="w-52" aria-label="Filtrar por categoria">
+              <SelectTrigger className="w-full sm:w-52" aria-label="Filtrar por categoria">
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent className="max-w-[calc(100vw-2rem)]">
                 <SelectItem value="todas">Todas as categorias</SelectItem>
                 {categories.map((category) => (
                   <SelectItem key={category} value={category}>
@@ -347,7 +409,7 @@ function ProceduresContent() {
             <TableBody>
               {visible.map((procedure) => (
                 <TableRow key={procedure.id} className="cursor-pointer" onClick={() => setEditing(procedure)}>
-                  <TableCell>
+                  <TableCell className="whitespace-normal break-words">
                     <span className="font-medium">{procedure.name}</span>
                     <span className="block text-xs text-muted-foreground">{procedure.category}</span>
                     {!procedure.active && <Badge variant="secondary">Inativo</Badge>}

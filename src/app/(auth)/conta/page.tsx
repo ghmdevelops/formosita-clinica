@@ -39,6 +39,7 @@ function ClientSignupForm() {
   });
 
   function friendly(cause: unknown): string {
+    if ((cause as { code?: string } | null)?.code === "auth/multi-factor-auth-required") return "Esta conta usa verificação em duas etapas. Volte e entre pela tela “Entrar”, onde o código é pedido.";
     const text = errorMessage(cause);
     return /permiss/i.test(text) ? "Esta clínica ainda não aceita cadastros de clientes pela internet. Fale com a recepção." : text;
   }
@@ -152,7 +153,7 @@ function ClientSignupForm() {
           )}
           <div className="flex items-start gap-2">
             <Checkbox id="consent" checked={consent} onCheckedChange={(value) => setConsent(value === true)} className="mt-0.5" />
-            <Label htmlFor="consent" className="text-sm leading-snug font-normal">
+            <Label htmlFor="consent" className="min-w-0 text-sm leading-snug font-normal max-lg:block">
               Li e concordo com a{" "}
               <Link href="/privacidade" target="_blank" className="text-primary underline underline-offset-4">
                 Política de Privacidade

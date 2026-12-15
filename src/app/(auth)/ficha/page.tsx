@@ -119,7 +119,7 @@ function IntakeForm({ clinicId, token }: { clinicId: string; token: string }) {
       </Field>
       <div className="flex items-start gap-2">
         <Checkbox id="consent" checked={consent} onCheckedChange={(value) => setConsent(value === true)} className="mt-0.5" />
-        <Label htmlFor="consent" className="text-sm leading-snug font-normal">
+        <Label htmlFor="consent" className="min-w-0 text-sm leading-snug font-normal max-lg:block">
           Li e concordo com a{" "}
           <Link href="/privacidade" target="_blank" className="text-primary underline underline-offset-4">
             Política de Privacidade

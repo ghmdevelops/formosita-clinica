@@ -5,9 +5,10 @@ import { useMemo, useState } from "react";
 import { useSession } from "@/components/auth-provider";
 import { useProducts, useUnpaidAppointments } from "@/hooks/use-clinic";
 import { useList } from "@/hooks/use-realtime";
+import { cashPosition } from "@/lib/cash-position";
 import { buildInsights, stockSummary } from "@/lib/finance";
-import { monthRange, toISODate, todayISO } from "@/lib/format";
-import type { Appointment, StockMovement, Transaction } from "@/lib/types";
+import { monthRange, shiftMonth, toISODate, todayISO } from "@/lib/format";
+import type { Appointment, Bill, BillPayment, Purchase, StockMovement, Transaction } from "@/lib/types";
 
 /**
  * Dados para os avisos de gestao e o painel financeiro (so para quem tem acesso total):
@@ -46,4 +47,29 @@ export function useFinanceData() {
       loading: transactions.loading || appointments.loading,
     };
   }, [range.today, transactions, appointments, movements.data, products, unpaid, overdue]);
+}
+
+/**
+ * Caixa e compromissos (ver `cashPosition`): lancamentos pagos dos ultimos 12 meses, contas da empresa e pedidos de compra.
+ * So le o que a gestao le; com `enabled` falso nao le nada.
+ */
+export function useCashPosition(enabled = true) {
+  const { base } = useSession();
+  const [range] = useState(() => {
+    const today = todayISO();
+    const year = monthRange(today.slice(0, 7), 12);
+    return { today, start: year.start, end: year.end, billsFrom: shiftMonth(today.slice(0, 7), -4) };
+  });
+  const transactions = useList<Transaction>(enabled ? `${base}/transactions` : null, { orderBy: "date", startAt: range.start, endAt: range.end });
+  const bills = useList<Bill>(enabled ? `${base}/bills` : null);
+  const payments = useList<BillPayment>(enabled ? `${base}/billPayments` : null, { orderBy: "month", startAt: range.billsFrom });
+  const purchases = useList<Purchase>(enabled ? `${base}/purchases` : null);
+
+  return useMemo(
+    () => ({
+      loading: enabled && (transactions.loading || bills.loading || payments.loading || purchases.loading),
+      position: cashPosition({ transactions: transactions.data, bills: bills.data, payments: payments.data, purchases: purchases.data, today: range.today }),
+    }),
+    [enabled, transactions, bills, payments, purchases, range.today],
+  );
 }

@@ -52,7 +52,8 @@ export function TimeOffManager({ date }: { date: string }) {
     reason: "",
   });
   const set = (patch: Partial<typeof form>) => setForm((prev) => ({ ...prev, ...patch }));
-  const canEdit = session.isAdmin || session.role === "recepcao";
+  // Bloqueios fazem parte da agenda basica da recepcao e do gerente (as regras do banco aceitam administrador, gerente e recepcao).
+  const canEdit = session.isAdmin || session.role === "recepcao" || session.role === "gerente";
   if (!canEdit) return null;
 
   const today = todayISO();
@@ -118,7 +119,7 @@ export function TimeOffManager({ date }: { date: string }) {
                     <SelectTrigger id={id} className="w-full">
                       <SelectValue />
                     </SelectTrigger>
-                    <SelectContent>
+                    <SelectContent className="max-w-(--radix-select-content-available-width)">
                       <SelectItem value={WHOLE_CLINIC}>Clínica toda (feriado, reforma...)</SelectItem>
                       {professionals.map((member) => (
                         <SelectItem key={member.id} value={member.id}>

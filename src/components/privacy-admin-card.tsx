@@ -100,9 +100,9 @@ export function PrivacyAdminCard() {
           ) : (
             requests.data.map((item) => (
               <div key={item.id} className="flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-sm">
-                <span className="min-w-0 flex-1">
+                <span className="min-w-0 basis-full grow break-words sm:basis-0">
                   <strong>{item.name}</strong> · {TYPE_LABEL[item.type]}
-                  <span className="block text-xs text-muted-foreground">
+                  <span className="block text-xs break-words text-muted-foreground">
                     {item.email} · {formatDateTime(item.createdAt)}
                     {item.note ? ` · ${item.note}` : ""}
                   </span>

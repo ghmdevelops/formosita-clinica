@@ -59,18 +59,18 @@ function MyPendings() {
       {items.map((item) => (
         <Card key={item.id} className={cn(!item.ackAt && "ring-warning/50", item.priority === "urgente" && !item.ackAt && "ring-destructive/50")}>
           <CardHeader>
-            <CardTitle className="flex flex-wrap items-center gap-2">
+            <CardTitle className="flex flex-wrap items-center gap-2 wrap-anywhere">
               {item.title}
               {item.priority === "urgente" && <Badge variant="destructive">Urgente</Badge>}
               {!item.ackAt && <Badge>Aguardando você</Badge>}
             </CardTitle>
-            <p className="text-xs text-muted-foreground">
+            <p className="text-xs break-words text-muted-foreground">
               De {item.fromName} · {formatDateTime(item.createdAt)}
             </p>
           </CardHeader>
           {item.body && (
             <CardContent>
-              <p className="whitespace-pre-line text-sm">{item.body}</p>
+              <p className="text-sm break-words whitespace-pre-line">{item.body}</p>
             </CardContent>
           )}
           <CardFooter>
@@ -135,7 +135,7 @@ function SendPending() {
                   <SelectTrigger id={id} className="w-full">
                     <SelectValue placeholder="Escolha a pessoa" />
                   </SelectTrigger>
-                  <SelectContent>
+                  <SelectContent className="max-w-[calc(100vw-2rem)]">
                     {team.length > 1 && <SelectItem value={ALL}>Toda a equipe (cada um confirma)</SelectItem>}
                     {team.map((member) => (
                       <SelectItem key={member.id} value={member.id}>
@@ -200,12 +200,12 @@ function SentPendings() {
       <CardContent className="grid gap-2">
         {sent.map((item) => (
           <div key={`${item.toUid}-${item.id}`} className="flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-sm">
-            <div className="min-w-0 flex-1">
-              <p className="truncate font-medium">
+            <div className="min-w-0 basis-full grow sm:basis-0">
+              <p className="font-medium break-words sm:truncate">
                 {item.title}
                 {item.priority === "urgente" && <Badge variant="destructive" className="ml-2">Urgente</Badge>}
               </p>
-              <p className="truncate text-xs text-muted-foreground">
+              <p className="text-xs break-words text-muted-foreground sm:truncate">
                 Para {names.get(item.toUid) ?? "pessoa removida"}
                 {isAdmin && item.fromUid !== uid ? ` · enviada por ${item.fromName}` : ""} · {formatDateTime(item.createdAt)}
               </p>

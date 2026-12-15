@@ -4,6 +4,8 @@ import { AlertTriangle } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { useSession } from "@/components/auth-provider";
+import { StartTimeField } from "@/components/agenda/start-time-field";
+import { UsageEditor } from "@/components/agenda/usage-editor";
 import { DuplicateWarning, useDuplicateMatches } from "@/components/clients/duplicate-warning";
 import { SearchSelect } from "@/components/search-select";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -18,13 +20,16 @@ import { useClients, useDayAppointments, useMembers, useProcedures, useProducts,
 import { resourceBusy, seriesDates, timeOffRanges } from "@/lib/agenda-rules";
 import { useList } from "@/hooks/use-realtime";
 import { createAppointment, createClient } from "@/lib/actions";
+import { returnPlan } from "@/lib/returns";
 import { errorMessage } from "@/lib/firebase";
 import { formatMoney, formatPhone, todayISO } from "@/lib/format";
-import { availableStarts, busyRanges, mergeRanges } from "@/lib/schedule";
+import { availableStarts, availableStartsFine, busyRanges, mergeRanges } from "@/lib/schedule";
+import { initialUsage, overStandardItems, usageDiffers, usageProblem, usedFromDraft, type UsageDraft } from "@/lib/stock-control";
 import { samePhone } from "@/lib/sms";
 import { Switch } from "@/components/ui/switch";
 import type { Appointment, ClientPackage } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { formatQty } from "@/lib/units";
 
 const NEW_CLIENT = "__novo__";
 
@@ -42,6 +47,8 @@ export interface AppointmentDraft {
   deposit?: number;
   /** Orcamento aprovado que esta sendo agendado: o item (e o orcamento, se for o ultimo) e marcado como agendado. */
   quote?: { token: string; procedureId: string; last: boolean };
+  /** Retorno (returns/{id}) que esta sendo marcado: cliente e procedimento ficam fixos, sem cobranca, sinal nem serie. */
+  returnId?: string;
 }
 
 export function AppointmentForm({ draft, onDone }: { draft: AppointmentDraft; onDone: () => void }) {
@@ -50,7 +57,7 @@ export function AppointmentForm({ draft, onDone }: { draft: AppointmentDraft; on
   const { clients } = useClients();
   const { procedures } = useProcedures();
   const { products } = useProducts();
-  const { professionals } = useMembers();
+  const { professionals, adminIds } = useMembers();
   const [form, setForm] = useState({
     clientId: draft.client?.id ?? (draft.client ? NEW_CLIENT : ""),
     newName: request?.name ?? draft.client?.name ?? "",
@@ -68,6 +75,9 @@ export function AppointmentForm({ draft, onDone }: { draft: AppointmentDraft; on
   const [depositKey, setDepositKey] = useState(0);
   const [usePackage, setUsePackage] = useState(false);
   const [repeat, setRepeat] = useState({ every: 0, count: 4 });
+  // Consumo de produtos diferente do padrao, combinado ja ao agendar (o rascunho vale so para o procedimento escolhido).
+  const [customUsage, setCustomUsage] = useState(false);
+  const [usagePlan, setUsagePlan] = useState<{ procedureId: string; draft: UsageDraft } | null>(null);
   const [now] = useState(Date.now);
   const [pending, setPending] = useState(false);
   const { appointments } = useDayAppointments(form.date || null);
@@ -76,11 +86,27 @@ export function AppointmentForm({ draft, onDone }: { draft: AppointmentDraft; on
   const set = (patch: Partial<typeof form>) => setForm((prev) => ({ ...prev, ...patch }));
   const procedure = procedures.find((item) => item.id === form.procedureId);
   const professional = professionals.find((item) => item.id === form.professionalId);
+  const isReturn = !!draft.returnId;
+  // Retorno previsto pela regra do procedimento (aparece em Retornos depois que o atendimento e concluido).
+  const plan = procedure && !isReturn && form.date ? returnPlan(procedure, form.date) : null;
   // Materiais que este procedimento consome: avisa na hora de agendar se o estoque nao da conta.
-  const uses = Object.entries(procedure?.materials ?? {}).flatMap(([productId, quantity]) => {
+  const uses = Object.entries(isReturn ? {} : (procedure?.materials ?? {})).flatMap(([productId, quantity]) => {
     const product = products.find((item) => item.id === productId);
     return product ? [{ product, quantity }] : [];
   });
+  const standard = isReturn ? {} : (procedure?.materials ?? {});
+  const usage = usagePlan && usagePlan.procedureId === procedure?.id ? usagePlan.draft : initialUsage(standard);
+  const usedNow = usedFromDraft(usage);
+  const productName = (productId: string) => products.find((item) => item.id === productId)?.name ?? "produto";
+  const usageIssue = customUsage && procedure ? usageProblem(usage, standard, session.isAdmin, productName) : null;
+  const overItems = customUsage ? overStandardItems(standard, usedNow) : [];
+  const planChanged = customUsage && usageDiffers(standard, usedNow);
+  const overSummary = overItems
+    .map((item) => {
+      const product = products.find((entry) => entry.id === item.productId);
+      return `${product?.name ?? "produto"}: ${formatQty(item.quantity, product?.unit ?? "")} (padrão ${String(item.expected).replace(".", ",")})`.replace(" )", ")");
+    })
+    .join("; ");
   const lacking = uses.filter((use) => use.product.quantity < use.quantity);
   const tight = uses.filter((use) => use.product.quantity >= use.quantity && use.product.quantity - use.quantity <= use.product.minQuantity);
   // Pedido da pagina publica: usa a ficha que ja existe (mesma conta ou mesmo celular) ou propoe cadastrar uma nova.
@@ -106,23 +132,21 @@ export function AppointmentForm({ draft, onDone }: { draft: AppointmentDraft; on
       ])
     : [];
   const blocks = professional ? timeOffRanges(timeOff, professional.id, form.date) : [];
-  const starts =
-    professional && procedure
-      ? availableStarts({
-          open: session.clinic.openTime,
-          close: session.clinic.closeTime,
-          slotMinutes: session.clinic.slotMinutes,
-          durationMin: procedure.durationMin,
-          busy,
-        })
-      : [];
-  // Se o horario escolhido deixou de caber (mudou a duracao ou alguem reservou), o select volta a ficar vazio.
-  const start = starts.includes(form.start) ? form.start : "";
+  const availability = professional && procedure ? { open: session.clinic.openTime, close: session.clinic.closeTime, durationMin: procedure.durationMin, busy } : null;
+  const starts = availability ? availableStarts({ ...availability, slotMinutes: session.clinic.slotMinutes }) : [];
+  // "Outro horario": qualquer um de 15 em 15 minutos que esteja livre (alem dos da grade).
+  const fineStarts = availability ? availableStartsFine(availability) : [];
+  // Se o horario escolhido deixou de caber (mudou a duracao ou alguem reservou), o campo volta a ficar vazio.
+  const start = fineStarts.includes(form.start) ? form.start : "";
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (!procedure || !professional || !start) {
       toast.error("Escolha procedimento, profissional e horário.");
+      return;
+    }
+    if (usageIssue) {
+      toast.error(usageIssue);
       return;
     }
     if (clientId === NEW_CLIENT && duplicates.strong && !form.otherPerson) {
@@ -143,13 +167,22 @@ export function AppointmentForm({ draft, onDone }: { draft: AppointmentDraft; on
         procedure,
         professional,
         notes: form.notes.trim(),
-        deposit: deposit > 0 && !(usePackage && usablePackage) ? deposit : undefined,
-        packageId: usePackage && usablePackage ? usablePackage.id : undefined,
+        deposit: !isReturn && deposit > 0 && !(usePackage && usablePackage) ? deposit : undefined,
+        packageId: !isReturn && usePackage && usablePackage ? usablePackage.id : undefined,
         requestId: request?.id,
         requestClientUid: request?.clientUid,
         quote: draft.quote,
+        returnId: draft.returnId,
+        ...(planChanged
+          ? {
+              plannedUsage: usedNow,
+              plannedNotes: Object.fromEntries(Object.keys(usedNow).map((productId) => [productId, usage.justifications[productId] ?? ""])),
+              plannedOverSummary: overSummary,
+              adminIds,
+            }
+          : {}),
       });
-      if (repeat.every > 0) {
+      if (repeat.every > 0 && !isReturn) {
         // Sessoes seguintes: mesmo horario e profissional. O que estiver ocupado ou bloqueado e pulado e informado.
         const skipped: string[] = [];
         let created = 1;
@@ -163,7 +196,7 @@ export function AppointmentForm({ draft, onDone }: { draft: AppointmentDraft; on
         }
         if (skipped.length) toast.warning(`Série: ${created} de ${repeat.count} sessões agendadas. Ocupado/bloqueado em ${skipped.join(", ")}: agende esses dias manualmente.`, { duration: 10000 });
         else toast.success(`Série agendada: ${created} sessões de ${procedure.name} às ${start}.`);
-      } else toast.success(`Agendado: ${procedure.name} às ${start}`);
+      } else toast.success(isReturn ? `Retorno agendado: ${procedure.name} às ${start}. Sem cobrança.` : `Agendado: ${procedure.name} às ${start}`);
       onDone();
     } catch (error) {
       toast.error(errorMessage(error));
@@ -179,6 +212,7 @@ export function AppointmentForm({ draft, onDone }: { draft: AppointmentDraft; on
             id={id}
             value={clientId}
             onChange={(value) => set({ clientId: value })}
+            disabled={isReturn}
             placeholder="Buscar cliente por nome ou telefone"
             searchPlaceholder="Digite o nome ou o telefone"
             emptyText="Nenhum cliente encontrado. Use “+ Novo cliente”."
@@ -215,11 +249,19 @@ export function AppointmentForm({ draft, onDone }: { draft: AppointmentDraft; on
 
       <Field label="Procedimento">
         {(id) => (
-          <Select value={form.procedureId} onValueChange={(procedureId) => set({ procedureId })} required>
+          <Select
+            value={form.procedureId}
+            onValueChange={(procedureId) => {
+              set({ procedureId });
+              setCustomUsage(false);
+            }}
+            required
+            disabled={isReturn}
+          >
             <SelectTrigger id={id} className="w-full">
               <SelectValue placeholder="Selecione o procedimento" />
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent className="max-w-(--radix-select-content-available-width)">
               {procedures
                 .filter((item) => item.active)
                 .map((item) => (
@@ -232,6 +274,13 @@ export function AppointmentForm({ draft, onDone }: { draft: AppointmentDraft; on
         )}
       </Field>
 
+      {plan && (
+        <p className="rounded-lg border bg-muted/40 px-3 py-2 text-xs">
+          Este procedimento pede <strong>retorno</strong>: a partir de {plan.dueDate.split("-").reverse().join("/")}, prazo limite até {plan.limitDate.split("-").reverse().join("/")}. Depois que o atendimento for concluído, ele entra em Retornos.
+        </p>
+      )}
+      {isReturn && <p className="rounded-lg border bg-muted/40 px-3 py-2 text-xs">Retorno do procedimento: não há cobrança, sinal nem baixa de estoque.</p>}
+
       {uses.length > 0 && (
         <div
           className={cn(
@@ -241,13 +290,13 @@ export function AppointmentForm({ draft, onDone }: { draft: AppointmentDraft; on
         >
           <p className="flex items-center gap-1.5 font-medium">
             {(lacking.length > 0 || tight.length > 0) && <AlertTriangle className="size-4" />}
-            Este procedimento consome do estoque
+            Materiais previstos para este procedimento (consumo padrão)
           </p>
           <ul className="grid gap-0.5">
             {uses.map(({ product, quantity }) => (
               <li key={product.id} className="flex justify-between gap-2">
                 <span className="truncate">
-                  {quantity} {product.unit} · {product.name}
+                  {formatQty(quantity, product.unit)} · {product.name}
                 </span>
                 <span className={cn("shrink-0 text-xs text-muted-foreground", product.quantity < quantity && "font-medium text-destructive")}>
                   saldo: {product.quantity}
@@ -255,6 +304,7 @@ export function AppointmentForm({ draft, onDone }: { draft: AppointmentDraft; on
               </li>
             ))}
           </ul>
+          <p className="text-xs text-muted-foreground">Ao concluir o atendimento esses produtos saem do estoque. Usar mais do que o previsto exige explicação e fica para a gestão conferir.</p>
           {lacking.length > 0 && (
             <p>
               Estoque insuficiente de {lacking.map((use) => use.product.name).join(", ")}. Dê entrada ou solicite a compra antes do atendimento.
@@ -262,6 +312,26 @@ export function AppointmentForm({ draft, onDone }: { draft: AppointmentDraft; on
           )}
           {lacking.length === 0 && tight.length > 0 && (
             <p>Depois deste atendimento, {tight.map((use) => use.product.name).join(", ")} ficará no estoque mínimo. Vale repor.</p>
+          )}
+        </div>
+      )}
+      {procedure && !isReturn && uses.length === 0 && (
+        <p className="text-xs text-muted-foreground">Este procedimento ainda não tem consumo padrão: nada sai do estoque ao concluir. A gestão define em Estoque → Consumo padrão.</p>
+      )}
+      {procedure && !isReturn && (
+        <div className="grid gap-2 rounded-lg border p-3">
+          <label className="flex items-start gap-2 text-sm">
+            <Checkbox className="mt-0.5" checked={customUsage} onCheckedChange={(value) => setCustomUsage(value === true)} />
+            <span>
+              <strong>Vou usar mais (ou outros produtos) do que o padrão.</strong> Ajuste as quantidades (ml, unidades...) logo abaixo. O que passar do padrão precisa de explicação e o administrador é avisado ao salvar o agendamento.
+            </span>
+          </label>
+          {customUsage && <UsageEditor planning standard={standard} products={products} draft={usage} onChange={(draft) => setUsagePlan({ procedureId: procedure.id, draft })} isManager={session.isAdmin} />}
+          {customUsage && overItems.length > 0 && (
+            <p className="flex items-start gap-1.5 text-xs font-medium">
+              <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+              <span>{session.canRelease ? `Acima do padrão: ${overSummary}.` : `O administrador será avisado: ${overSummary}.`}</span>
+            </p>
           )}
         </div>
       )}
@@ -312,33 +382,25 @@ export function AppointmentForm({ draft, onDone }: { draft: AppointmentDraft; on
       <Field
         label="Horário"
         hint={
-          professional && procedure && starts.length === 0
+          professional && procedure && fineStarts.length === 0
             ? "Sem horários disponíveis neste dia para este profissional. Tente outra data."
             : undefined
         }
       >
         {(id) => (
-          <Select
-            value={start}
-            onValueChange={(value) => set({ start: value })}
-            disabled={!professional || !procedure || starts.length === 0}
-            required
-          >
-            <SelectTrigger id={id} className="w-full">
-              <SelectValue placeholder={professional && procedure ? "Horários disponíveis" : "Escolha procedimento e profissional"} />
-            </SelectTrigger>
-            <SelectContent>
-              {starts.map((time) => (
-                <SelectItem key={time} value={time}>
-                  {time}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <StartTimeField
+            id={id}
+            value={form.start}
+            onChange={(time) => set({ start: time })}
+            gridStarts={starts}
+            fineStarts={fineStarts}
+            disabled={!professional || !procedure || fineStarts.length === 0}
+            placeholder={professional && procedure ? "Horários disponíveis" : "Escolha procedimento e profissional"}
+          />
         )}
       </Field>
 
-      {usablePackage && (
+      {!isReturn && usablePackage && (
         <Field
           label={`Usar sessão do pacote “${usablePackage.packageName}”`}
           hint={`Restam ${usablePackage.total - usablePackage.used} de ${usablePackage.total} sessões. O pagamento já foi feito na venda do pacote.`}
@@ -347,6 +409,7 @@ export function AppointmentForm({ draft, onDone }: { draft: AppointmentDraft; on
         </Field>
       )}
 
+      {!isReturn && (
       <Field
         label="Sinal de reserva (opcional)"
         hint={
@@ -356,8 +419,8 @@ export function AppointmentForm({ draft, onDone }: { draft: AppointmentDraft; on
         }
       >
         {(id) => (
-          <div className="flex items-start gap-2">
-            <div className="flex-1">
+          <div className="flex flex-wrap items-start gap-2">
+            <div className="min-w-32 flex-1">
               <MoneyInput key={depositKey} id={id} value={deposit} onChange={setDeposit} />
             </div>
             {suggestedDeposit > 0 && suggestedDeposit !== deposit && (
@@ -375,13 +438,15 @@ export function AppointmentForm({ draft, onDone }: { draft: AppointmentDraft; on
           </div>
         )}
       </Field>
+      )}
 
       <Field label="Observações (opcional)">
         {(id) => <Textarea id={id} rows={2} value={form.notes} onChange={(e) => set({ notes: e.target.value })} />}
       </Field>
 
+      {!isReturn && (
       <div className="grid gap-3 rounded-lg border p-3 sm:grid-cols-2">
-        <Field label="Repetir (sessões em série)" hint="Mesmo horário e profissional. Sinal e pacote valem só para a primeira.">
+        <Field label="Repetir (sessões em série)" hint="Mesmo horário e profissional. Sinal, pacote e consumo diferente do padrão valem só para a primeira.">
           {(id) => (
             <Select value={String(repeat.every)} onValueChange={(value) => setRepeat((prev) => ({ ...prev, every: Number(value) }))}>
               <SelectTrigger id={id} className="w-full">
@@ -416,6 +481,7 @@ export function AppointmentForm({ draft, onDone }: { draft: AppointmentDraft; on
           </Field>
         )}
       </div>
+      )}
 
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onDone}>

@@ -3,18 +3,18 @@ import { mkdir, writeFile } from "node:fs/promises";
 import sharp from "sharp";
 
 const flower = (scale) => `
-  <g transform="translate(256 256) scale(${scale})" fill="#fff">
+  <g transform="translate(256 256) scale(${scale})" fill="#fdfaf1">
     ${[0, 60, 120, 180, 240, 300].map((angle) => `<ellipse cx="0" cy="-92" rx="46" ry="84" opacity="0.92" transform="rotate(${angle})"/>`).join("")}
-    <circle r="40" fill="#b02a68"/>
-    <circle r="22" fill="#fff"/>
+    <circle r="40" fill="#265c40"/>
+    <circle r="22" fill="#fdfaf1"/>
   </g>`;
 
 const svg = ({ radius, scale }) => `
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
   <defs>
     <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#c93c7c"/>
-      <stop offset="1" stop-color="#8f1f55"/>
+      <stop offset="0" stop-color="#34785a"/>
+      <stop offset="1" stop-color="#1c4733"/>
     </linearGradient>
   </defs>
   <rect width="512" height="512" rx="${radius}" fill="url(#g)"/>

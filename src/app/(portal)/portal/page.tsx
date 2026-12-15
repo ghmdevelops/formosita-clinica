@@ -3,22 +3,20 @@
 import { CalendarCheck, CalendarPlus, History, Megaphone, MessageCircle, Pin } from "lucide-react";
 import Link from "next/link";
 import { useState, useSyncExternalStore } from "react";
-import { toast } from "sonner";
-import { StatusBadge } from "@/components/agenda/appointment-details";
+import { FlowerWatermark } from "@/components/brand-mark";
 import { ChatPanel } from "@/components/chat-panel";
+import { PortalAppointmentCard, PortalRequestCard } from "@/components/portal/appointment-card";
+import { PortalProfile } from "@/components/portal/profile";
 import { usePortal } from "@/components/portal-shell";
-import { ConfirmDialog, EmptyState, Field, LoadingBlock, PageHeader, PhoneInput, SubmitButton } from "@/components/shared";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { useList } from "@/hooks/use-realtime";
-import { exportMyData, patchItem, requestPrivacy } from "@/lib/actions";
-import { errorMessage } from "@/lib/firebase";
-import { downloadJson, formatDateLong, formatDateTime, formatMoney, todayISO } from "@/lib/format";
-import { isValidPhone } from "@/lib/sms";
-import type { ClientNotice, NoticePriority, PortalAppointment, WithId } from "@/lib/types";
+import { EmptyState, LoadingBlock } from "@/components/shared";
+import { ClientAvatar } from "@/components/user-avatar";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useList, useValue } from "@/hooks/use-realtime";
+import { formatDateTime, formatMoney, todayISO } from "@/lib/format";
+import type { Account, ChatThread, ClientNotice, NoticePriority, PortalAppointment, PortalRequest, WithId } from "@/lib/types";
 
 const NOTICE_LABEL: Record<NoticePriority, string> = { info: "Informativo", importante: "Importante", urgente: "Urgente" };
 
@@ -61,8 +59,8 @@ function NoticeCards({ notices }: { notices: WithId<ClientNotice>[] }) {
       {notices.map((notice) => (
         <Card key={notice.id} size="sm">
           <CardHeader>
-            <CardTitle className="flex flex-wrap items-center gap-2">
-              {notice.pinned && <Pin className="size-4 text-primary" aria-label="Fixado" />}
+            <CardTitle className="flex flex-wrap items-center gap-2 [overflow-wrap:anywhere]">
+              {notice.pinned && <Pin className="size-4 shrink-0 text-primary" aria-label="Fixado" />}
               {notice.title}
               {notice.priority !== "info" && (
                 <Badge variant={notice.priority === "urgente" ? "destructive" : "secondary"}>{NOTICE_LABEL[notice.priority]}</Badge>
@@ -71,7 +69,7 @@ function NoticeCards({ notices }: { notices: WithId<ClientNotice>[] }) {
             <p className="text-xs text-muted-foreground">{formatDateTime(notice.createdAt)}</p>
           </CardHeader>
           <CardContent>
-            <p className="text-sm whitespace-pre-line">{notice.body}</p>
+            <p className="text-sm break-words whitespace-pre-line">{notice.body}</p>
           </CardContent>
         </Card>
       ))}
@@ -79,119 +77,26 @@ function NoticeCards({ notices }: { notices: WithId<ClientNotice>[] }) {
   );
 }
 
-function AppointmentCard({ item }: { item: WithId<PortalAppointment> }) {
-  return (
-    <Card size="sm">
-      <CardContent className="grid gap-1.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="font-medium first-letter:uppercase">{formatDateLong(item.date)}</p>
-          <StatusBadge status={item.status} />
-        </div>
-        <p className="text-sm">
-          <span className="font-semibold tabular-nums">
-            {item.start}–{item.end}
-          </span>{" "}
-          · {item.procedureName}
-        </p>
-        <p className="text-sm text-muted-foreground">
-          Com {item.professionalName} · {formatMoney(item.price)}
-        </p>
-        {item.deposit ? (
-          <p className="rounded-lg bg-muted px-2.5 py-1.5 text-xs text-muted-foreground">
-            Sinal de reserva: <strong className="text-foreground">{formatMoney(item.deposit)}</strong> ·{" "}
-            {item.depositPaid ? "recebido" : "pendente"} · é descontado do valor no dia do procedimento.
-          </p>
-        ) : null}
-      </CardContent>
-    </Card>
-  );
-}
-
-function MyData() {
-  const { base, uid, name, email, phone } = usePortal();
-  const [form, setForm] = useState({ name, phone: phone ?? "" });
-  const [pending, setPending] = useState(false);
-
-  async function submit(event: React.FormEvent) {
-    event.preventDefault();
-    if (form.phone.trim() && !isValidPhone(form.phone)) {
-      toast.error("Informe um celular válido, com DDD.");
-      return;
-    }
-    setPending(true);
-    try {
-      await patchItem(`${base}/accounts/${uid}`, { name: form.name.trim(), phone: form.phone.trim() || null });
-      toast.success("Dados atualizados.");
-    } catch (error) {
-      toast.error(errorMessage(error));
-    }
-    setPending(false);
-  }
-
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Meus dados</CardTitle>
-        <CardDescription>Seu acesso mostra apenas os seus agendamentos e a conversa com a clínica.</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <form onSubmit={submit} className="grid max-w-md gap-4">
-          <Field label="Nome">{(id) => <Input id={id} required minLength={2} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />}</Field>
-          <Field label="Celular (WhatsApp)">
-            {(id) => <PhoneInput id={id} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />}
-          </Field>
-          <Field label="E-mail">{(id) => <Input id={id} value={email} disabled readOnly />}</Field>
-          <SubmitButton pending={pending} className="justify-self-start">
-            Salvar
-          </SubmitButton>
-        </form>
-
-        <div className="mt-8 grid max-w-md gap-3 border-t pt-6">
-          <p className="text-sm font-medium">Privacidade (LGPD)</p>
-          <p className="text-sm text-muted-foreground">
-            Você pode baixar uma cópia dos seus dados ou pedir a exclusão deles. Veja como cuidamos dos seus dados na{" "}
-            <Link href="/privacidade" target="_blank" className="text-primary underline underline-offset-4">
-              Política de Privacidade
-            </Link>
-            .
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              variant="outline"
-              onClick={() =>
-                exportMyData({ base, uid }).then(
-                  (data) => downloadJson("meus-dados-formosita.json", data),
-                  (error) => toast.error(errorMessage(error)),
-                )
-              }
-            >
-              Baixar meus dados
-            </Button>
-            <ConfirmDialog
-              trigger={<Button variant="outline">Solicitar exclusão dos meus dados</Button>}
-              title="Solicitar a exclusão dos seus dados?"
-              description="A clínica recebe o pedido e responde no prazo da lei. Dados que a lei manda guardar (como registros financeiros) podem ser mantidos."
-              confirmLabel="Enviar pedido"
-              destructive
-              onConfirm={() =>
-                requestPrivacy({ base, uid, name, email }, "exclusao").then(
-                  () => toast.success("Pedido enviado. A clínica entrará em contato."),
-                  (error) => toast.error(errorMessage(error)),
-                )
-              }
-            />
-          </div>
-        </div>
-      </CardContent>
-    </Card>
-  );
-}
-
 export default function PortalPage() {
   const { base, uid, name, clinicId } = usePortal();
   const { data, loading } = useList<PortalAppointment>(`${base}/portal/${uid}/appointments`);
+  const requests = useList<PortalRequest>(`${base}/portal/${uid}/requests`);
+  const account = useValue<Account>(`${base}/accounts/${uid}`).data;
+  const thread = useValue<ChatThread>(`${base}/chats/${uid}`).data;
   const [today] = useState(todayISO);
+  const [now] = useState(Date.now);
   const [tab, setTab] = useState("agenda");
+  // Mensagem ja escrita na conversa (duvida, remarcar, cancelar). O id forca o campo a recomecar a cada atalho.
+  const [prefill, setPrefill] = useState<{ id: number; text: string }>({ id: 0, text: "" });
+  const ask = (text: string) => {
+    setPrefill((previous) => ({ id: previous.id + 1, text }));
+    setTab("conversa");
+  };
+  const unreadChat = thread?.unreadClient ?? 0;
+  // Pedidos ainda sem resposta (ou recusados) dos ultimos 45 dias; os confirmados ja aparecem como atendimento.
+  const pendingRequests = requests.data
+    .filter((item) => item.status !== "confirmado" && now - item.createdAt < 45 * 86_400_000)
+    .sort((a, b) => b.createdAt - a.createdAt);
   const noticesQuery = useList<ClientNotice>(`${base}/clientNotices`);
   const seen = useSyncExternalStore(subscribeSeen, readSeen, () => 0);
 
@@ -211,16 +116,29 @@ export default function PortalPage() {
 
   return (
     <>
-      <PageHeader title={`Olá, ${name.split(" ")[0]}`} description="Seus agendamentos, seu histórico e a conversa com a clínica.">
-        <Button variant="outline" onClick={() => setTab("conversa")}>
-          <MessageCircle /> Falar com a clínica
-        </Button>
-        <Button asChild>
-          <Link href={`/agendar?c=${clinicId}`}>
-            <CalendarPlus /> Pedir novo horário
-          </Link>
-        </Button>
-      </PageHeader>
+      <section className="relative overflow-hidden rounded-3xl border border-border/70 bg-card p-4 sm:p-5">
+        <div aria-hidden className="pointer-events-none absolute -top-24 -right-16 size-60 rounded-full bg-primary/15 blur-3xl" />
+        <FlowerWatermark className="-right-12 -bottom-20 size-64 text-leaf opacity-[0.11] sm:hidden dark:opacity-[0.1]" />
+        <div className="relative flex flex-wrap items-center gap-3">
+          <button type="button" onClick={() => setTab("dados")} aria-label="Abrir meu perfil" className="rounded-full focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
+            <ClientAvatar base={base} uid={uid} name={name} avatar={account?.avatar} className="size-12 text-base" />
+          </button>
+          <div className="min-w-0 flex-1">
+            <h1 className="truncate font-heading text-xl font-semibold">Olá, {name.split(" ")[0]}</h1>
+            <p className="text-sm text-muted-foreground">Seus agendamentos, quem vai atender você e a conversa com a clínica.</p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" onClick={() => ask("")}>
+              <MessageCircle /> Falar com a clínica
+            </Button>
+            <Button asChild>
+              <Link href={`/agendar?c=${clinicId}`}>
+                <CalendarPlus /> Pedir novo horário
+              </Link>
+            </Button>
+          </div>
+        </div>
+      </section>
 
       <Tabs value={tab} onValueChange={changeTab}>
         <TabsList className="h-auto! w-full flex-wrap justify-start">
@@ -232,8 +150,13 @@ export default function PortalPage() {
               <span className="ml-1.5 rounded-full bg-primary px-1.5 text-[10px] leading-4 font-semibold text-primary-foreground">{unreadNotices}</span>
             )}
           </TabsTrigger>
-          <TabsTrigger value="conversa">Conversa</TabsTrigger>
-          <TabsTrigger value="dados">Meus dados</TabsTrigger>
+          <TabsTrigger value="conversa">
+            Conversa
+            {unreadChat > 0 && tab !== "conversa" && (
+              <span className="ml-1.5 rounded-full bg-primary px-1.5 text-[10px] leading-4 font-semibold text-primary-foreground">{unreadChat}</span>
+            )}
+          </TabsTrigger>
+          <TabsTrigger value="dados">Meu perfil</TabsTrigger>
         </TabsList>
 
         <TabsContent value="avisos" className="grid gap-3">
@@ -241,20 +164,21 @@ export default function PortalPage() {
         </TabsContent>
 
         <TabsContent value="agenda" className="grid gap-3">
+          {pendingRequests.map((item) => (
+            <PortalRequestCard key={item.id} item={item} onAsk={ask} />
+          ))}
           {loading ? (
             <LoadingBlock />
           ) : upcoming.length === 0 ? (
-            <EmptyState
-              icon={CalendarCheck}
-              title="Nenhum horário marcado"
-              description="Peça um horário pela página de agendamento. A clínica entra em contato para confirmar."
-            >
-              <Button asChild>
-                <Link href={`/agendar?c=${clinicId}`}>Pedir um horário</Link>
-              </Button>
-            </EmptyState>
+            pendingRequests.length === 0 && (
+              <EmptyState icon={CalendarCheck} title="Nenhum horário marcado" description="Peça um horário pela página de agendamento. A clínica responde por aqui e confirma com você.">
+                <Button asChild>
+                  <Link href={`/agendar?c=${clinicId}`}>Pedir um horário</Link>
+                </Button>
+              </EmptyState>
+            )
           ) : (
-            upcoming.map((item) => <AppointmentCard key={item.id} item={item} />)
+            upcoming.map((item) => <PortalAppointmentCard key={item.id} item={item} onAsk={ask} />)
           )}
         </TabsContent>
 
@@ -271,11 +195,11 @@ export default function PortalPage() {
                 </p>
               )}
               {done.map((item) => (
-                <AppointmentCard key={item.id} item={item} />
+                <PortalAppointmentCard key={item.id} item={item} onAsk={ask} />
               ))}
               {others.length > 0 && <p className="mt-2 text-sm font-medium text-muted-foreground">Cancelados e faltas</p>}
               {others.map((item) => (
-                <AppointmentCard key={item.id} item={item} />
+                <PortalAppointmentCard key={item.id} item={item} onAsk={ask} />
               ))}
             </>
           )}
@@ -283,6 +207,8 @@ export default function PortalPage() {
 
         <TabsContent value="conversa">
           <ChatPanel
+            key={prefill.id}
+            initialText={prefill.text}
             base={base}
             threadUid={uid}
             viewer="cliente"
@@ -293,7 +219,7 @@ export default function PortalPage() {
         </TabsContent>
 
         <TabsContent value="dados">
-          <MyData />
+          <PortalProfile />
         </TabsContent>
       </Tabs>
     </>

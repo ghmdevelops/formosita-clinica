@@ -168,16 +168,16 @@ export function DayRoutine() {
                 const finished = done(step);
                 const by = manual.get(step.key);
                 return (
-                  <div key={step.key} className={cn("flex items-start gap-2.5 rounded-lg border px-2.5 py-2", finished && "bg-muted/30")}>
+                  <div key={step.key} className={cn("flex flex-wrap items-start gap-x-2.5 gap-y-1.5 rounded-lg border px-2.5 py-2 lg:flex-nowrap", finished && "bg-muted/30")}>
                     {finished ? <CheckCircle2 className="mt-0.5 size-5 shrink-0 text-success" /> : <Circle className="mt-0.5 size-5 shrink-0 text-muted-foreground" />}
-                    <div className="min-w-0 flex-1 text-sm">
+                    <div className="min-w-36 flex-1 text-sm lg:min-w-0">
                       <p className={cn("font-medium", finished && "text-muted-foreground")}>{step.label}</p>
                       <p className="text-xs text-muted-foreground">
                         {step.detail}
                         {by && !step.auto ? ` Marcado por ${by.byName} às ${formatDateTime(by.at).slice(-5)}.` : ""}
                       </p>
                     </div>
-                    <div className="flex shrink-0 items-center gap-1">
+                    <div className="ml-auto flex shrink-0 items-center gap-1">
                       {!finished && step.href && (
                         <Button asChild size="sm" variant="outline">
                           <Link href={step.href}>{step.cta}</Link>

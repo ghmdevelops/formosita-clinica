@@ -83,6 +83,33 @@ export function availableStarts(input: AvailabilityInput): string[] {
   });
 }
 
+/**
+ * Todos os inicios livres de 15 em 15 minutos (a granularidade das travas da agenda), alem dos da grade: permite escolher "outro
+ * horario" (ex.: 10:15 numa grade de 30 min). Fica de fora o que nao e multiplo de 15, porque as travas nao enxergariam o conflito.
+ */
+export function availableStartsFine(input: Omit<AvailabilityInput, "slotMinutes">): string[] {
+  const { open, close, durationMin, busy, notBefore } = input;
+  const min = notBefore ? toMinutes(notBefore) : -1;
+  const starts: string[] = [];
+  for (let t = Math.ceil(toMinutes(open) / LOCK_MINUTES) * LOCK_MINUTES; t < toMinutes(close); t += LOCK_MINUTES) {
+    const start = fromMinutes(t);
+    const range = { start, end: addMinutes(start, durationMin) };
+    if (t < min || toMinutes(range.end) > toMinutes(close) || busy.some((b) => overlaps(range, b))) continue;
+    starts.push(start);
+  }
+  return starts;
+}
+
+/** Os horarios livres mais proximos do digitado (para sugerir quando o escolhido nao serve). */
+export function nearestStarts(wanted: string, starts: string[], count = 3): string[] {
+  if (!/^\d{2}:\d{2}$/.test(wanted)) return [];
+  const target = toMinutes(wanted);
+  return [...starts]
+    .sort((a, b) => Math.abs(toMinutes(a) - target) - Math.abs(toMinutes(b) - target) || a.localeCompare(b))
+    .slice(0, count)
+    .sort();
+}
+
 /** Inverso de `lockKeys`: junta as travas de 15 min ("0900", "0915"...) em intervalos ocupados. */
 export function rangesFromLockKeys(keys: string[]): TimeRange[] {
   return mergeRanges(

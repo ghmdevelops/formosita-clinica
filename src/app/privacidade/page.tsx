@@ -1,6 +1,4 @@
-import { ArrowLeft } from "lucide-react";
-import Image from "next/image";
-import Link from "next/link";
+import { SiteFooter, SiteHeader } from "@/components/site-chrome";
 import { BRAND, CLINIC, CLINIC_ADDRESS, POLICY_VERSION, whatsappUrl } from "@/lib/brand";
 import { pageMetadata } from "@/lib/seo";
 
@@ -60,7 +58,6 @@ const SECTIONS: { title: string; body?: string[]; items?: string[] }[] = [
     body: ["Não vendemos os seus dados. Compartilhamos apenas o necessário com prestadores que nos ajudam a operar o serviço (operadores), sob obrigações de confidencialidade e segurança:"],
     items: [
       "Google Firebase (autenticação e banco de dados em nuvem) e a hospedagem do site.",
-      "Provedor de SMS, para enviar lembretes e avisos ao seu celular.",
       "Autoridades públicas, quando houver obrigação legal ou ordem judicial.",
     ],
   },
@@ -117,17 +114,7 @@ const SECTIONS: { title: string; body?: string[]; items?: string[] }[] = [
 export default function PrivacyPage() {
   return (
     <>
-      <header className="border-b bg-background/85 backdrop-blur">
-        <div className="mx-auto flex h-16 max-w-3xl items-center gap-3 px-4 sm:px-6">
-          <Link href="/" className="flex min-w-0 flex-1 items-center gap-2.5" aria-label={BRAND.name}>
-            <Image src="/icons/icon-192.png" alt="" width={36} height={36} priority className="rounded-xl" />
-            <span className="truncate font-heading font-semibold">{BRAND.name}</span>
-          </Link>
-          <Link href="/" className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
-            <ArrowLeft className="size-4" /> Voltar
-          </Link>
-        </div>
-      </header>
+      <SiteHeader />
 
       <main className="mx-auto w-full max-w-3xl flex-1 px-4 py-12 sm:px-6">
         <h1 className="font-heading text-3xl font-semibold tracking-tight sm:text-4xl">Política de Privacidade</h1>
@@ -169,11 +156,11 @@ export default function PrivacyPage() {
         </div>
       </main>
 
-      <footer className="border-t">
-        <p className="mx-auto max-w-3xl px-4 py-6 text-xs text-muted-foreground sm:px-6">
-          Este texto é um modelo de boas práticas e deve ser revisado por um profissional jurídico antes do uso comercial.
-        </p>
-      </footer>
+      <p className="mx-auto w-full max-w-3xl px-4 pb-10 text-xs text-muted-foreground sm:px-6">
+        Este texto é um modelo de boas práticas e deve ser revisado por um profissional jurídico antes do uso comercial.
+      </p>
+
+      <SiteFooter />
     </>
   );
 }

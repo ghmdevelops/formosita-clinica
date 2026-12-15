@@ -79,8 +79,8 @@ export function ProcedurePicker<T extends PickerProcedure>({
       )}
 
       {visible.length === 0 ? (
-        <p className="flex items-center gap-2 text-sm text-muted-foreground">
-          <SearchX className="size-4" /> Nenhum procedimento encontrado{query ? ` para “${query}”` : ""}. Limpe a busca ou troque a categoria.
+        <p className="flex items-center gap-2 text-sm text-muted-foreground [overflow-wrap:anywhere]">
+          <SearchX className="size-4 shrink-0" /> Nenhum procedimento encontrado{query ? ` para “${query}”` : ""}. Limpe a busca ou troque a categoria.
         </p>
       ) : (
         <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">

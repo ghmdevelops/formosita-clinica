@@ -6,7 +6,10 @@
  */
 export type Json = null | boolean | number | string | { [key: string]: Json };
 type RuleNode = { [key: string]: RuleNode | string | string[] };
-export type Auth = { uid: string } | null;
+/** `token.firebase.sign_in_second_factor` ("totp"/"phone") existe so quando a pessoa entrou com a verificacao em duas etapas. */
+export type Auth = { uid: string; token?: { firebase?: { sign_in_second_factor?: string } } } | null;
+/** Consulta feita pelo cliente (`orderByChild`/`equalTo`), usada nas regras de leitura que olham `query.*`. */
+export type Query = { orderByChild?: string; equalTo?: string | number | boolean | null };
 
 function getAt(root: Json, path: string[]): Json {
   let current = root;
@@ -82,16 +85,20 @@ interface Context {
   root: Json;
   newRoot: Json;
   now: number;
+  query?: Query;
 }
 
 /** Como no Firebase, um erro durante a avaliacao (ex.: child(null)) nega o acesso. */
 function evaluate(expression: string, ctx: Context, path: string[], vars: Record<string, string>): boolean {
   const names = Object.keys(vars);
-  const body = `return (${expression.replace(/\.matches\(/g, ".match(")});`;
+  // Metodos de texto das regras do Firebase com o nome equivalente em JavaScript.
+  const body = `return (${expression.replace(/\.matches\(/g, ".match(").replace(/\.beginsWith\(/g, ".startsWith(").replace(/\.contains\(/g, ".includes(")});`;
   try {
-    const fn = new Function("auth", "root", "data", "newData", "now", ...names, body);
+    const fn = new Function("auth", "root", "data", "newData", "now", "query", ...names, body);
     const args = names.map((name) => vars[name]);
-    return Boolean(fn(ctx.auth, new Snapshot(ctx.root, []), new Snapshot(ctx.root, path), new Snapshot(ctx.newRoot, path), ctx.now, ...args));
+    // No Firebase `auth.token.firebase` sempre existe; aqui completamos o que o teste nao informou.
+    const auth = ctx.auth && { ...ctx.auth, token: { ...ctx.auth.token, firebase: { sign_in_provider: "password", ...ctx.auth.token?.firebase } } };
+    return Boolean(fn(auth, new Snapshot(ctx.root, []), new Snapshot(ctx.root, path), new Snapshot(ctx.newRoot, path), ctx.now, ctx.query ?? {}, ...args));
   } catch {
     return false;
   }
@@ -144,8 +151,8 @@ export class RulesSimulator {
     this.now = now;
   }
 
-  canRead(auth: Auth, path: string): boolean {
-    const ctx: Context = { auth, root: this.data, newRoot: this.data, now: this.now };
+  canRead(auth: Auth, path: string, query?: Query): boolean {
+    const ctx: Context = { auth, root: this.data, newRoot: this.data, now: this.now, query };
     return walk(this.rules, path.split("/")).some(({ node, path: at, vars }) => {
       const rule = node[".read"];
       return typeof rule === "string" && evaluate(rule, ctx, at, vars);
@@ -167,7 +174,8 @@ export class RulesSimulator {
       });
       if (!granted) return false;
       // .validate vale para os ancestrais (com o no ja mesclado) e para tudo abaixo do caminho gravado.
-      const ancestorsValid = steps
+      // Com RULES_SEM_VALIDATE_NOS_ANCESTRAIS=1 so vale o que esta abaixo: confere que as travas nao dependem desse detalhe do Firebase.
+      const ancestorsValid = process.env.RULES_SEM_VALIDATE_NOS_ANCESTRAIS === "1" || steps
         .filter((step) => step.path.length < path.length)
         .every(({ node, path: at, vars }) => {
           const rule = node[".validate"];

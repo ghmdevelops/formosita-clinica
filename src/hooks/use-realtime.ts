@@ -18,8 +18,8 @@ import type { WithId } from "@/lib/types";
 export interface ListFilter {
   orderBy?: string;
   equalTo?: string;
-  startAt?: string;
-  endAt?: string;
+  startAt?: string | number;
+  endAt?: string | number;
   limitToLast?: number;
 }
 

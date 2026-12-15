@@ -51,7 +51,7 @@ export function QuickActions({ appointment, compact = false, className }: { appo
   const message = `Olá, ${appointment.clientName.split(" ")[0]}! Sobre o seu atendimento de ${appointment.procedureName} em ${when}.`;
 
   return (
-    <div className={cn("flex items-center gap-1", className)} onClick={stop} onKeyDown={stop} onPointerDown={stop}>
+    <div className={cn("flex flex-wrap items-center gap-1", className)} onClick={stop} onKeyDown={stop} onPointerDown={stop}>
       {open && appointment.status === "agendado" && (
         <Button type="button" size={size} variant="outline" aria-label="Confirmar presença" title="Confirmar" onClick={confirmIt}>
           <Check /> {!compact && "Confirmar"}

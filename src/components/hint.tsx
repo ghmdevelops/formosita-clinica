@@ -23,7 +23,7 @@ export function Hint({ children, label = "Mais detalhes", className }: { childre
           <CircleHelp className="size-4" />
         </button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-80 max-w-[calc(100vw-2rem)] text-sm leading-relaxed text-popover-foreground">
+      <PopoverContent align="start" collisionPadding={16} className="w-80 max-w-[calc(100vw-2rem)] text-sm leading-relaxed text-popover-foreground">
         {children}
       </PopoverContent>
     </Popover>

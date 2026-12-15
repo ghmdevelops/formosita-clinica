@@ -4,6 +4,7 @@ import { Camera, CircleAlert, CircleCheck, Receipt } from "lucide-react";
 import Image from "next/image";
 import { useRef, useState } from "react";
 import { useSession } from "@/components/auth-provider";
+import { BrandLoader } from "@/components/brand-loader";
 import { Spinner } from "@/components/shared";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -101,8 +102,8 @@ export function ReceiptButton({ transactionId }: { transactionId: string }) {
             </DialogDescription>
           </DialogHeader>
           {receipt.loading ? (
-            <div className="flex justify-center py-10 text-primary">
-              <Spinner className="size-6" />
+            <div className="flex justify-center py-10">
+              <BrandLoader className="size-12" />
             </div>
           ) : receipt.data ? (
             <Image src={receipt.data.image} alt="Recibo do pagamento" width={900} height={1200} unoptimized className="h-auto w-full rounded-lg border" />

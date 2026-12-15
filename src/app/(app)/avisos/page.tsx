@@ -4,7 +4,8 @@ import { Check, CheckCheck, Megaphone, MessageSquareText, Pin, PinOff, Plus, Tra
 import { useState } from "react";
 import { toast } from "sonner";
 import { useSession } from "@/components/auth-provider";
-import { ConfirmDialog, EmptyState, Field, LoadingBlock, PageHeader, Spinner, SubmitButton } from "@/components/shared";
+import { ConfirmDialog, EmptyState, Field, LoadingBlock, PageHeader, SubmitButton } from "@/components/shared";
+import { SmsQueueDialog, type SmsQueue } from "@/components/sms-queue";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -20,8 +21,7 @@ import { useList } from "@/hooks/use-realtime";
 import { markNoticeRead, patchItem, publishNotice, removeItem } from "@/lib/actions";
 import { errorMessage } from "@/lib/firebase";
 import { formatDateTime } from "@/lib/format";
-import { dateInSaoPaulo, noticesMessage } from "@/lib/sms";
-import { reportSmsResult, sendSms } from "@/lib/sms-client";
+import { dateInSaoPaulo, noticesMessage, toE164BR } from "@/lib/sms";
 import { AUDIENCE_LABEL, memberTitle, noticeIsFor, noticeVisible, type ClientNotice, type Notice, type NoticeAudience, type NoticePriority } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -31,7 +31,7 @@ const PRIORITY: Record<NoticePriority, { label: string; badge: string; card: str
   urgente: { label: "Urgente", badge: "border-destructive/30 bg-destructive/10 text-destructive", card: "ring-destructive/40" },
 };
 
-function NoticeForm({ onDone }: { onDone: () => void }) {
+function NoticeForm({ onDone, onSms }: { onDone: () => void; onSms: (queue: SmsQueue) => void }) {
   const session = useSession();
   const { members, activeIds } = useMembers();
   const [form, setForm] = useState({ title: "", body: "", priority: "info" as NoticePriority, pinned: false });
@@ -43,7 +43,7 @@ function NoticeForm({ onDone }: { onDone: () => void }) {
   const others = members.filter((member) => member.active && member.id !== session.uid);
   const picking = audience === "selecionados";
   const toTeam = audience !== "clientes";
-  const withPhone = others.filter((member) => member.phone && (!picking || chosen.includes(member.id)));
+  const withPhone = others.filter((member) => member.phone && toE164BR(member.phone) && (!picking || chosen.includes(member.id)));
   const toggle = (id: string, on: boolean) => setChosen((prev) => (on ? [...prev, id] : prev.filter((item) => item !== id)));
 
   async function submit(event: React.FormEvent) {
@@ -63,11 +63,11 @@ function NoticeForm({ onDone }: { onDone: () => void }) {
               : "Aviso publicado. A equipe foi notificada.",
       );
       if (toTeam && alsoSms && withPhone.length > 0) {
-        // O aviso ja esta publicado: uma falha no SMS e informada, mas nao desfaz a publicacao.
         const text = noticesMessage(session.clinic.name, [notice], "novo aviso");
-        await sendSms(session, "aviso", withPhone.map((member) => ({ to: member.phone as string, text })))
-          .then(reportSmsResult)
-          .catch((error) => toast.error(`O aviso foi publicado, mas o SMS falhou: ${errorMessage(error)}`));
+        onSms({
+          title: "Avisar a equipe por SMS",
+          items: withPhone.map((member) => ({ key: member.id, name: member.name, phone: member.phone as string, text })),
+        });
       }
       onDone();
     } catch (error) {
@@ -120,8 +120,8 @@ function NoticeForm({ onDone }: { onDone: () => void }) {
                 <label key={member.id} className={cn("flex cursor-pointer items-center gap-2.5 rounded-md border bg-background px-2.5 py-1.5 text-sm", chosen.includes(member.id) && "border-primary/60 bg-accent/40")}>
                   <Checkbox checked={chosen.includes(member.id)} onCheckedChange={(value) => toggle(member.id, value === true)} />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate font-medium">{member.name}</span>
-                    <span className="block truncate text-xs text-muted-foreground">{memberTitle(member)}</span>
+                    <span className="block font-medium break-words sm:truncate">{member.name}</span>
+                    <span className="block text-xs break-words text-muted-foreground sm:truncate">{memberTitle(member)}</span>
                   </span>
                   {member.phone ? <Badge variant="secondary">Celular</Badge> : <span className="text-xs text-muted-foreground">sem celular</span>}
                 </label>
@@ -135,7 +135,7 @@ function NoticeForm({ onDone }: { onDone: () => void }) {
       <Field label="Mensagem">
         {(id) => <Textarea id={id} rows={5} required value={form.body} onChange={(e) => set({ body: e.target.value })} />}
       </Field>
-      <div className="grid grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <Field label="Prioridade">
           {(id) => (
             <Select value={form.priority} onValueChange={(priority) => set({ priority: priority as NoticePriority })}>
@@ -159,7 +159,7 @@ function NoticeForm({ onDone }: { onDone: () => void }) {
           label={picking ? "Enviar também por SMS (escolhidos)" : "Enviar também por SMS (equipe)"}
           hint={
             withPhone.length > 0
-              ? `${withPhone.length} pessoa(s) ${picking ? "escolhida(s)" : "da equipe"} com celular cadastrado receberão o aviso por SMS.`
+              ? `${withPhone.length} pessoa(s) ${picking ? "escolhida(s)" : "da equipe"} com celular cadastrado: depois de publicar, o app de mensagens do seu celular abre com o texto pronto para cada uma.`
               : picking
                 ? "Nenhum dos escolhidos tem celular cadastrado (Equipe → coluna Celular)."
                 : "Ninguém da equipe tem celular cadastrado (Equipe → coluna Celular)."
@@ -198,7 +198,7 @@ function ClientNoticesSection() {
         notices.map((notice) => (
           <Card key={notice.id} className={PRIORITY[notice.priority].card}>
             <CardHeader>
-              <CardTitle className="flex flex-wrap items-center gap-2">
+              <CardTitle className="flex flex-wrap items-center gap-2 [overflow-wrap:anywhere]">
                 {notice.pinned && <Pin className="size-4 text-primary" aria-label="Fixado" />}
                 {notice.title}
                 <Badge variant="outline" className={PRIORITY[notice.priority].badge}>
@@ -210,7 +210,7 @@ function ClientNoticesSection() {
               </p>
             </CardHeader>
             <CardContent>
-              <p className="whitespace-pre-line">{notice.body}</p>
+              <p className="break-words whitespace-pre-line">{notice.body}</p>
             </CardContent>
             <CardFooter className="justify-end">
               <ConfirmDialog
@@ -244,7 +244,7 @@ export default function NoticesPage() {
   const { data, loading } = useList<Notice>(`${base}/notices`);
   const { members } = useMembers();
   const [creating, setCreating] = useState(false);
-  const [digesting, setDigesting] = useState(false);
+  const [smsQueue, setSmsQueue] = useState<SmsQueue | null>(null);
 
   const team = members.filter((member) => member.active);
   const notices = data
@@ -257,22 +257,20 @@ export default function NoticesPage() {
       (error) => toast.error(errorMessage(error)),
     );
 
-  // Resumo dos avisos publicados hoje, enviado por SMS a todos da equipe que tem celular cadastrado.
-  async function sendTodayDigest() {
+  // Resumo dos avisos publicados hoje, por SMS (app de mensagens do seu celular) a todos da equipe que tem celular cadastrado.
+  function sendTodayDigest() {
     const today = dateInSaoPaulo(Date.now());
     const todays = notices.filter((notice) => dateInSaoPaulo(notice.createdAt) === today);
     // Cada pessoa recebe so os avisos que sao para ela (os de funcionarios escolhidos nao vao para os demais).
-    const targets = team
-      .filter((member) => member.phone)
+    const items = team
+      .filter((member) => member.phone && toE164BR(member.phone))
       .flatMap((member) => {
         const mine = todays.filter((notice) => noticeIsFor(notice, member.id));
-        return mine.length ? [{ to: member.phone as string, text: noticesMessage(session.clinic.name, mine) }] : [];
+        return mine.length ? [{ key: member.id, name: member.name, phone: member.phone as string, text: noticesMessage(session.clinic.name, mine), detail: `${mine.length} aviso(s)` }] : [];
       });
     if (todays.length === 0) return toast.info("Nenhum aviso foi publicado hoje.");
-    if (targets.length === 0) return toast.info("Ninguém da equipe tem celular cadastrado (Equipe → coluna Celular).");
-    setDigesting(true);
-    await sendSms(session, "aviso", targets).then(reportSmsResult, (error) => toast.error(errorMessage(error)));
-    setDigesting(false);
+    if (items.length === 0) return toast.info("Ninguém da equipe tem celular cadastrado (Equipe → coluna Celular).");
+    setSmsQueue({ title: "Avisos de hoje por SMS", items });
   }
 
   return (
@@ -280,8 +278,8 @@ export default function NoticesPage() {
       <PageHeader title="Avisos" description="Comunicados da clínica para toda a equipe. Confirme a leitura de cada um.">
         {isAdmin && (
           <>
-            <Button variant="outline" onClick={sendTodayDigest} disabled={digesting}>
-              {digesting ? <Spinner /> : <MessageSquareText />} SMS dos avisos de hoje
+            <Button variant="outline" onClick={sendTodayDigest}>
+              <MessageSquareText /> SMS dos avisos de hoje
             </Button>
             <Button onClick={() => setCreating(true)}>
               <Plus /> Novo aviso
@@ -305,7 +303,7 @@ export default function NoticesPage() {
             return (
               <Card key={notice.id} className={cn(PRIORITY[notice.priority].card, !read && "bg-accent/40")}>
                 <CardHeader>
-                  <CardTitle className="flex flex-wrap items-center gap-2">
+                  <CardTitle className="flex flex-wrap items-center gap-2 [overflow-wrap:anywhere]">
                     {notice.pinned && <Pin className="size-4 text-primary" aria-label="Fixado" />}
                     <span>{notice.title}</span>
                     <Badge variant="outline" className={PRIORITY[notice.priority].badge}>
@@ -323,7 +321,7 @@ export default function NoticesPage() {
                   </p>
                 </CardHeader>
                 <CardContent>
-                  <p className="whitespace-pre-line">{notice.body}</p>
+                  <p className="break-words whitespace-pre-line">{notice.body}</p>
                 </CardContent>
                 <CardFooter className="flex-wrap gap-2">
                   {read ? (
@@ -382,14 +380,16 @@ export default function NoticesPage() {
       {isAdmin && <ClientNoticesSection />}
 
       <Dialog open={creating} onOpenChange={setCreating}>
-        <DialogContent className="sm:max-w-lg">
+        <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>Novo aviso</DialogTitle>
             <DialogDescription>Escolha quem recebe. A equipe é notificada; os clientes veem no painel deles.</DialogDescription>
           </DialogHeader>
-          {creating && <NoticeForm onDone={() => setCreating(false)} />}
+          {creating && <NoticeForm onDone={() => setCreating(false)} onSms={setSmsQueue} />}
         </DialogContent>
       </Dialog>
+
+      <SmsQueueDialog queue={smsQueue} onClose={() => setSmsQueue(null)} />
     </>
   );
 }

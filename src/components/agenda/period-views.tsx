@@ -79,7 +79,7 @@ export function WeekView({
   onSelect: (id: string) => void;
 }) {
   return (
-    <div className="grid gap-2 sm:grid-cols-7">
+    <div className="grid gap-2 md:grid-cols-7">
       {days.map((day) => {
         const items = appointments.filter((item) => item.date === day).sort((a, b) => a.start.localeCompare(b.start));
         const active = items.filter((item) => isBlocking(item.status));

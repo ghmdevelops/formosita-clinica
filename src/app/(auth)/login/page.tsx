@@ -6,13 +6,16 @@ import {
   sendPasswordResetEmail,
   setPersistence,
   signInWithEmailAndPassword,
+  type MultiFactorResolver,
 } from "firebase/auth";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { useAuth } from "@/components/auth-provider";
-import { AuthHeader, AuthTabs, Field, GoogleButton, OrDivider, PasswordInput, Spinner, SubmitButton } from "@/components/shared";
+import { BrandLoader } from "@/components/brand-loader";
+import { MfaChallenge } from "@/components/mfa/challenge";
+import { AuthHeader, AuthTabs, Field, GoogleButton, OrDivider, PasswordInput, SubmitButton } from "@/components/shared";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -20,6 +23,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { continueWithGoogle } from "@/lib/actions";
 import { errorMessage, firebase } from "@/lib/firebase";
+import { clearLoginNotice, LOGIN_NOTICE_TEXT, readLoginNotice } from "@/lib/login-notice";
+import { mfaResolverFrom } from "@/lib/mfa-client";
 
 const REMEMBERED_EMAIL_KEY = "formosita:remembered-email";
 
@@ -41,6 +46,11 @@ function useRememberedEmail(): string {
   return useSyncExternalStore(subscribeToStorage, readRememberedEmail, () => "");
 }
 
+/** Aviso de uma saida automatica (inatividade) ou da ativacao das duas etapas, guardado neste aparelho. */
+function useLoginNotice() {
+  return useSyncExternalStore(subscribeToStorage, readLoginNotice, () => null);
+}
+
 /**
  * Com Cache Components o Next mantem as rotas anteriores ocultas (<Activity>) com o estado intacto.
  * Por isso o formulario so existe sem sessao: ao entrar ele e desmontado e a senha digitada some da memoria.
@@ -50,13 +60,16 @@ export default function LoginPage() {
   const router = useRouter();
 
   useEffect(() => {
-    if (user) router.replace("/dashboard");
+    if (user) {
+      clearLoginNotice();
+      router.replace("/dashboard");
+    }
   }, [user, router]);
 
   if (user) {
     return (
-      <div className="flex justify-center py-24 text-primary">
-        <Spinner className="size-6" />
+      <div className="flex justify-center py-24">
+        <BrandLoader />
       </div>
     );
   }
@@ -72,8 +85,20 @@ function LoginForm() {
   const [pending, setPending] = useState(false);
   const [googlePending, setGooglePending] = useState(false);
   const [error, setError] = useState("");
+  // Conta com verificacao em duas etapas: depois da senha (ou do Google) falta o codigo do aplicativo.
+  const [resolver, setResolver] = useState<MultiFactorResolver | null>(null);
+  const notice = useLoginNotice();
 
   const email = typedEmail ?? remembered;
+
+  function rememberEmail() {
+    try {
+      if (keepSignedIn) localStorage.setItem(REMEMBERED_EMAIL_KEY, email.trim());
+      else localStorage.removeItem(REMEMBERED_EMAIL_KEY);
+    } catch {
+      // Armazenamento bloqueado (modo privado): so nao lembramos o e-mail.
+    }
+  }
 
   async function google() {
     setError("");
@@ -82,7 +107,9 @@ function LoginForm() {
       // No primeiro acesso a pessoa segue para "Concluir cadastro" (celular, nascimento e aceite da politica).
       await continueWithGoogle();
     } catch (cause) {
-      setError(errorMessage(cause));
+      const needsCode = mfaResolverFrom(cause);
+      if (needsCode) setResolver(needsCode);
+      else setError(errorMessage(cause));
       setGooglePending(false);
     }
   }
@@ -96,14 +123,11 @@ function LoginForm() {
       // Local: a sessao sobrevive ao fechar o navegador. Sessao: termina ao fechar a aba/janela.
       await setPersistence(auth, keepSignedIn ? browserLocalPersistence : browserSessionPersistence);
       await signInWithEmailAndPassword(auth, email.trim(), password);
-      try {
-        if (keepSignedIn) localStorage.setItem(REMEMBERED_EMAIL_KEY, email.trim());
-        else localStorage.removeItem(REMEMBERED_EMAIL_KEY);
-      } catch {
-        // Armazenamento bloqueado (modo privado): so nao lembramos o e-mail.
-      }
+      rememberEmail();
     } catch (cause) {
-      setError(errorMessage(cause));
+      const needsCode = mfaResolverFrom(cause);
+      if (needsCode) setResolver(needsCode);
+      else setError(errorMessage(cause));
       setPending(false);
     }
   }
@@ -122,12 +146,30 @@ function LoginForm() {
     }
   }
 
+  if (resolver) {
+    return (
+      <MfaChallenge
+        resolver={resolver}
+        onSuccess={() => {
+          rememberEmail();
+          setResolver(null);
+        }}
+        onCancel={() => setResolver(null)}
+      />
+    );
+  }
+
   return (
     <>
       <AuthTabs active="entrar" />
       <AuthHeader title="Bem-vindo de volta" description="Entre para ver seus agendamentos ou acessar a gestão da clínica." />
 
       <form onSubmit={submit} className="mt-8 grid gap-5">
+        {notice && (
+          <Alert>
+            <AlertDescription>{LOGIN_NOTICE_TEXT[notice]}</AlertDescription>
+          </Alert>
+        )}
         {error && (
           <Alert variant="destructive">
             <AlertDescription>{error}</AlertDescription>
@@ -163,7 +205,7 @@ function LoginForm() {
           )}
         </Field>
 
-        <div className="flex items-center justify-between gap-3 text-sm">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 text-sm">
           <div className="flex items-center gap-2">
             <Checkbox id="keep-signed-in" checked={keepSignedIn} onCheckedChange={(checked) => setKeepSignedIn(checked === true)} />
             <Label htmlFor="keep-signed-in" className="font-normal">

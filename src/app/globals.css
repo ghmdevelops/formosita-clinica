@@ -4,62 +4,129 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/*
+ * Cores do sistema: verde e creme (equipe, login, site e portal do cliente).
+ * Tema claro: fundo creme, cartoes quase brancos e verde-floresta nos botoes e destaques.
+ */
 :root {
-  --radius: 0.75rem;
-  --background: oklch(0.99 0.004 350);
-  --foreground: oklch(0.22 0.03 340);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.22 0.03 340);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.22 0.03 340);
-  --primary: oklch(0.5 0.17 355);
-  --primary-foreground: oklch(0.99 0.005 350);
-  --secondary: oklch(0.96 0.015 350);
-  --secondary-foreground: oklch(0.3 0.06 350);
-  --muted: oklch(0.965 0.008 350);
-  --muted-foreground: oklch(0.45 0.03 340);
-  --accent: oklch(0.95 0.025 350);
-  --accent-foreground: oklch(0.3 0.06 350);
-  --destructive: oklch(0.577 0.245 27.325);
-  --success: oklch(0.52 0.13 160);
-  --warning: oklch(0.6 0.15 65);
-  --border: oklch(0.92 0.012 350);
-  --input: oklch(0.9 0.014 350);
-  --ring: oklch(0.65 0.14 355);
-  --chart-1: oklch(0.62 0.14 165);
-  --chart-2: oklch(0.63 0.2 10);
-  --chart-3: oklch(0.58 0.18 300);
-  --chart-4: oklch(0.75 0.15 75);
-  --chart-5: oklch(0.6 0.13 240);
+  /* Controles nativos (rolagem, campos, preenchimento automatico) seguem o tema. */
+  color-scheme: light;
+  --radius: 0.875rem;
+  --background: oklch(0.972 0.013 90);
+  --foreground: oklch(0.25 0.025 160);
+  --card: oklch(0.993 0.006 90);
+  --card-foreground: oklch(0.25 0.025 160);
+  --popover: oklch(0.993 0.006 90);
+  --popover-foreground: oklch(0.25 0.025 160);
+  --primary: oklch(0.43 0.075 158);
+  --primary-foreground: oklch(0.985 0.012 90);
+  --secondary: oklch(0.935 0.022 120);
+  --secondary-foreground: oklch(0.3 0.05 160);
+  --muted: oklch(0.948 0.014 92);
+  --muted-foreground: oklch(0.46 0.025 150);
+  --accent: oklch(0.925 0.035 150);
+  --accent-foreground: oklch(0.29 0.055 160);
+  --destructive: oklch(0.56 0.2 27);
+  /* "Sucesso" (pago, concluido) em um verde mais vivo que o da marca: os dois nao se confundem num botao ao lado de um selo. */
+  --success: oklch(0.5 0.14 145);
+  --warning: oklch(0.6 0.14 68);
+  --border: oklch(0.89 0.02 95);
+  --input: oklch(0.84 0.022 95);
+  --ring: oklch(0.58 0.1 158);
+  --chart-1: oklch(0.55 0.1 158);
+  --chart-2: oklch(0.65 0.13 40);
+  --chart-3: oklch(0.75 0.11 88);
+  --chart-4: oklch(0.6 0.07 215);
+  --chart-5: oklch(0.6 0.12 245);
+  /* Fundo do menu lateral: um creme puxado para o verde. */
+  --menu: oklch(0.952 0.022 120);
+  /* Status "agendado" em tom de argila: com a cor principal verde, ele se confundiria com o "concluido". */
+  --scheduled: oklch(0.62 0.1 28);
+  /* Cor da flor de fundo (marca d'agua): um verde mais vivo que o da marca, para a folha nao ficar acinzentada sobre o creme. */
+  --leaf: oklch(0.55 0.12 152);
 }
 
+/* Tema escuro: verde bem fechado no fundo, texto creme e verde-claro nos destaques. */
 .dark {
-  --background: oklch(0.17 0.015 340);
-  --foreground: oklch(0.96 0.008 350);
-  --card: oklch(0.21 0.018 340);
-  --card-foreground: oklch(0.96 0.008 350);
-  --popover: oklch(0.22 0.018 340);
-  --popover-foreground: oklch(0.96 0.008 350);
-  --primary: oklch(0.72 0.15 355);
-  --primary-foreground: oklch(0.18 0.03 340);
-  --secondary: oklch(0.27 0.02 340);
-  --secondary-foreground: oklch(0.96 0.008 350);
-  --muted: oklch(0.26 0.018 340);
+  color-scheme: dark;
+  --background: oklch(0.2 0.016 168);
+  --foreground: oklch(0.95 0.018 90);
+  --card: oklch(0.245 0.018 168);
+  --card-foreground: oklch(0.95 0.018 90);
+  --popover: oklch(0.265 0.02 168);
+  --popover-foreground: oklch(0.95 0.018 90);
+  --primary: oklch(0.78 0.085 155);
+  --primary-foreground: oklch(0.2 0.03 165);
+  --secondary: oklch(0.3 0.022 165);
+  --secondary-foreground: oklch(0.95 0.018 90);
+  --muted: oklch(0.285 0.02 165);
   /* Texto secundario (descricoes, "ja cadastrado"): contraste acima de 7:1 sobre o card escuro. */
-  --muted-foreground: oklch(0.8 0.02 340);
-  --accent: oklch(0.29 0.03 345);
-  --accent-foreground: oklch(0.96 0.008 350);
+  --muted-foreground: oklch(0.8 0.02 100);
+  --accent: oklch(0.325 0.035 160);
+  --accent-foreground: oklch(0.95 0.018 90);
   --destructive: oklch(0.704 0.191 22.216);
-  --success: oklch(0.74 0.15 160);
-  --warning: oklch(0.8 0.14 75);
-  --border: oklch(1 0 0 / 14%);
-  --input: oklch(1 0 0 / 20%);
-  --ring: oklch(0.6 0.12 355);
-  --chart-1: oklch(0.72 0.14 165);
-  --chart-2: oklch(0.7 0.18 10);
-  --chart-3: oklch(0.7 0.16 300);
-  --chart-4: oklch(0.8 0.14 75);
-  --chart-5: oklch(0.7 0.12 240);
+  --success: oklch(0.78 0.16 148);
+  --warning: oklch(0.8 0.13 80);
+  --border: oklch(0.95 0.02 95 / 13%);
+  --input: oklch(0.95 0.02 95 / 20%);
+  --ring: oklch(0.7 0.09 155);
+  --chart-1: oklch(0.76 0.1 155);
+  --chart-2: oklch(0.73 0.12 40);
+  --chart-3: oklch(0.82 0.1 90);
+  --chart-4: oklch(0.72 0.07 215);
+  --chart-5: oklch(0.72 0.11 245);
+  --menu: oklch(0.18 0.018 165);
+  --scheduled: oklch(0.77 0.085 30);
+  --leaf: oklch(0.78 0.1 153);
+}
+
+/*
+ * Flor da marca ao fundo de TODAS as telas (equipe, portal do cliente, site e login): grande, cortada no canto, atras do conteudo e
+ * quase transparente. A cor vem de --leaf (um verde para o tema claro e outro para o escuro). Para ajustar: --leaf, opacity e --flor-tamanho.
+ */
+:root {
+  --flor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-256 -256 512 512'%3E%3Cg fill='black'%3E%3Cellipse cy='-92' rx='46' ry='84'/%3E%3Cellipse cy='-92' rx='46' ry='84' transform='rotate(60)'/%3E%3Cellipse cy='-92' rx='46' ry='84' transform='rotate(120)'/%3E%3Cellipse cy='-92' rx='46' ry='84' transform='rotate(180)'/%3E%3Cellipse cy='-92' rx='46' ry='84' transform='rotate(240)'/%3E%3Cellipse cy='-92' rx='46' ry='84' transform='rotate(300)'/%3E%3Ccircle r='30'/%3E%3C/g%3E%3C/svg%3E");
+}
+body::before {
+  /* Acompanha o tamanho da tela (celular ou monitor grande) e fica cortada no canto de baixo, a direita. */
+  --flor-tamanho: min(44rem, 72vmin);
+  content: "";
+  position: fixed;
+  z-index: -1;
+  right: calc(var(--flor-tamanho) * -0.3);
+  bottom: calc(var(--flor-tamanho) * -0.3);
+  width: var(--flor-tamanho);
+  height: var(--flor-tamanho);
+  pointer-events: none;
+  background: var(--leaf);
+  opacity: 0.08;
+  -webkit-mask: var(--flor) center / contain no-repeat;
+  mask: var(--flor) center / contain no-repeat;
+}
+.dark body::before {
+  opacity: 0.06;
+}
+@media print {
+  body::before {
+    display: none;
+  }
+}
+
+/* Cartoes com uma sombra bem leve no tema claro (no escuro a separacao vem do tom do cartao). */
+[data-slot="card"] {
+  --tw-shadow: 0 1px 2px oklch(0.25 0.025 160 / 4%), 0 12px 28px -16px oklch(0.25 0.025 160 / 16%);
+}
+.dark [data-slot="card"] {
+  --tw-shadow: 0 0 #0000;
+}
+::selection {
+  background: color-mix(in oklab, var(--primary) 24%, transparent);
+}
+
+/* Barra de rolagem fina e discreta (menu lateral). */
+.rolagem-fina {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklab, var(--foreground) 16%, transparent) transparent;
 }
 
 @theme inline {
@@ -91,6 +158,9 @@
   --color-chart-3: var(--chart-3);
   --color-chart-4: var(--chart-4);
   --color-chart-5: var(--chart-5);
+  --color-menu: var(--menu);
+  --color-scheduled: var(--scheduled);
+  --color-leaf: var(--leaf);
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -103,9 +173,49 @@
   }
   body {
     @apply bg-background text-foreground;
+    /* Um brilho verde bem leve no topo da pagina: da profundidade sem poluir (claro e escuro). */
+    background-image: radial-gradient(70rem 34rem at 50% -14rem, color-mix(in oklab, var(--primary) 8%, transparent), transparent 70%);
+    background-repeat: no-repeat;
     /* App instalado: sem "pull to refresh" nem selecao acidental ao tocar na navegacao. */
     overscroll-behavior-y: none;
     -webkit-tap-highlight-color: transparent;
+    /* Rede de seguranca no celular: nada empurra a pagina para o lado (hidden e o plano B de quem nao conhece clip). */
+    overflow-x: hidden;
+    overflow-x: clip;
+    overflow-wrap: break-word;
+  }
+  /*
+   * Itens de grade nascem com min-width:auto: um texto longo (truncate, nowrap, e-mail, link) esticava a coluna "auto"
+   * alem da tela e a pagina ganhava rolagem horizontal no celular. Com min-width:0 a coluna acompanha a largura
+   * disponivel e o texto quebra ou corta com reticencias. Classes utilitarias (min-w-*) continuam vencendo.
+   */
+  .grid > * {
+    min-width: 0;
+  }
+  /* Titulos sem linha "orfa" e paragrafos sem palavra sozinha no fim. */
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+  p {
+    text-wrap: pretty;
+  }
+  html {
+    scroll-behavior: smooth;
+  }
+  /* Quem pede menos movimento no aparelho nao ve animacoes nem rolagem suave. */
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+    *:not(.fm-flower),
+    ::before,
+    ::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
   }
   /* iOS da zoom em campos com fonte menor que 16px; em telas de toque usamos 16px. */
   @media (pointer: coarse) {
@@ -114,5 +224,300 @@
     textarea {
       font-size: 16px !important;
     }
+  }
+}
+
+/*
+ * Carregando: a flor da marca desabrocha (ver components/brand-loader.tsx).
+ * Tempo: 0-30% as petalas abrem em espiral, uma depois da outra; 30-62% a flor aberta gira devagar, o miolo pulsa duas vezes e um
+ * anel se espalha; 62-90% as petalas se fecham em espiral. A flor tem seis petalas iguais, entao o giro de 60 graus emenda sem corte.
+ * A geometria em % e a do logo (viewBox 512): petala = elipse 92x168 com o centro 92 acima do miolo; o miolo e a origem da rotacao.
+ */
+@layer components {
+  .fm-flower {
+    position: relative;
+    display: inline-block;
+    flex-shrink: 0;
+    aspect-ratio: 1;
+  }
+  .fm-turn {
+    position: absolute;
+    inset: 0;
+  }
+  .fm-petal {
+    position: absolute;
+    top: 15.63%;
+    left: 41.02%;
+    width: 17.97%;
+    height: 32.81%;
+    border-radius: 50%;
+    background: currentColor;
+    transform-origin: 50% 104.76%;
+    transform: rotate(var(--a));
+  }
+  .fm-core {
+    position: absolute;
+    top: 42.19%;
+    left: 42.19%;
+    width: 15.63%;
+    height: 15.63%;
+    border-radius: 50%;
+    background: var(--fm-core, var(--background));
+  }
+  .fm-dot {
+    position: absolute;
+    top: 45.7%;
+    left: 45.7%;
+    width: 8.59%;
+    height: 8.59%;
+    border-radius: 50%;
+    background: currentColor;
+  }
+  .fm-halo {
+    position: absolute;
+    inset: 0;
+    border: 2px solid currentColor;
+    border-radius: 50%;
+    opacity: 0;
+  }
+
+  .fm-bloom .fm-turn {
+    animation: fm-turn 3s ease-in-out infinite;
+  }
+  .fm-bloom .fm-petal {
+    animation: fm-bloom 3s infinite backwards;
+    animation-delay: calc(var(--i) * 0.07s);
+  }
+  .fm-bloom .fm-dot {
+    animation: fm-dot 3s infinite backwards;
+  }
+  .fm-bloom .fm-halo {
+    animation: fm-halo 3s ease-out infinite;
+  }
+  /* Versao pequena: as petalas se acendem em sequencia (um "reflexo" girando em volta do miolo). */
+  .fm-chase .fm-petal {
+    animation: fm-chase 1.2s linear infinite;
+    animation-delay: calc(var(--i) * -0.2s);
+  }
+
+  .fm-splash {
+    animation: fm-fade-in 0.5s ease 0.2s both;
+  }
+  .fm-glow {
+    background: radial-gradient(closest-side, color-mix(in oklab, var(--primary) 22%, transparent), transparent);
+    animation: fm-glow 3s ease-in-out infinite;
+  }
+  .fm-shimmer {
+    background: linear-gradient(100deg, var(--muted-foreground) 30%, var(--foreground) 50%, var(--muted-foreground) 70%) 100% 0 / 250% 100% no-repeat;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    animation: fm-shimmer 2.6s linear infinite;
+  }
+  /* Se o carregamento passar de 9 segundos, aparece o aviso para conferir a internet (antes disso fica escondido, tambem de leitores de tela). */
+  .fm-slow {
+    visibility: hidden;
+    opacity: 0;
+    animation: fm-reveal 0.6s ease 9s forwards;
+  }
+}
+
+@keyframes fm-turn {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(60deg);
+  }
+}
+@keyframes fm-bloom {
+  0% {
+    transform: rotate(calc(var(--a) - 80deg)) scale(0.1);
+    opacity: 0;
+    animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1.1);
+  }
+  30% {
+    transform: rotate(var(--a)) scale(1);
+    opacity: 1;
+  }
+  62% {
+    transform: rotate(var(--a)) scale(1);
+    opacity: 1;
+    animation-timing-function: cubic-bezier(0.5, 0, 0.9, 0.4);
+  }
+  90%,
+  100% {
+    transform: rotate(calc(var(--a) + 80deg)) scale(0.1);
+    opacity: 0;
+  }
+}
+@keyframes fm-dot {
+  0%,
+  24% {
+    transform: scale(0);
+  }
+  36% {
+    transform: scale(1.4);
+  }
+  44% {
+    transform: scale(1);
+  }
+  52% {
+    transform: scale(1.25);
+  }
+  60%,
+  84% {
+    transform: scale(1);
+  }
+  94%,
+  100% {
+    transform: scale(0);
+  }
+}
+@keyframes fm-halo {
+  0%,
+  34% {
+    transform: scale(0.5);
+    opacity: 0;
+  }
+  38% {
+    opacity: 0.4;
+  }
+  76%,
+  100% {
+    transform: scale(1.6);
+    opacity: 0;
+  }
+}
+@keyframes fm-chase {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.2;
+  }
+}
+@keyframes fm-glow {
+  0%,
+  100% {
+    transform: scale(0.8);
+    opacity: 0.55;
+  }
+  50% {
+    transform: scale(1.05);
+    opacity: 1;
+  }
+}
+@keyframes fm-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0 0;
+  }
+}
+@keyframes fm-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes fm-reveal {
+  from {
+    opacity: 0;
+    visibility: hidden;
+  }
+  to {
+    opacity: 1;
+    visibility: visible;
+  }
+}
+@keyframes fm-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+/* Menos movimento: a flor fica aberta e parada, so "respirando" (luz), sem girar nem abrir e fechar. */
+@media (prefers-reduced-motion: reduce) {
+  .fm-flower {
+    animation: fm-pulse 2.4s ease-in-out infinite;
+  }
+  .fm-flower .fm-turn,
+  .fm-flower .fm-petal,
+  .fm-flower .fm-dot {
+    animation: none;
+  }
+  .fm-flower .fm-halo {
+    display: none;
+  }
+  .fm-glow,
+  .fm-shimmer {
+    animation: none;
+  }
+}
+
+/*
+ * Avatares prontos (components/user-avatar.tsx, lib/avatars.ts): fundo suave e o desenho na mesma cor, mais escura. Cada tom so troca
+ * a matiz (--ah) e a forca da cor (--ac, 1 = normal); o tema escuro inverte (fundo escuro, desenho claro).
+ */
+@layer components {
+  .fm-av {
+    --ac: 1;
+    background: oklch(0.93 calc(0.04 * var(--ac)) var(--ah, 150));
+    color: oklch(0.4 calc(0.085 * var(--ac)) var(--ah, 150));
+  }
+  .dark .fm-av {
+    background: oklch(0.33 calc(0.05 * var(--ac)) var(--ah, 150));
+    color: oklch(0.88 calc(0.085 * var(--ac)) var(--ah, 150));
+  }
+  .fm-av-sage {
+    --ah: 150;
+  }
+  .fm-av-moss {
+    --ah: 118;
+  }
+  .fm-av-teal {
+    --ah: 195;
+  }
+  .fm-av-sky {
+    --ah: 245;
+  }
+  .fm-av-iris {
+    --ah: 292;
+  }
+  .fm-av-rose {
+    --ah: 8;
+  }
+  .fm-av-clay {
+    --ah: 42;
+  }
+  .fm-av-sand {
+    --ah: 88;
+  }
+  .fm-av-stone {
+    --ah: 95;
+    --ac: 0.22;
+  }
+  /* Verde da marca: o mesmo do botao principal e das iniciais padrao. */
+  .fm-av-marca,
+  .dark .fm-av-marca {
+    background: var(--primary);
+    color: var(--primary-foreground);
+  }
+  /* Grafite: no claro e um chip escuro; no escuro, um chip de papel. */
+  .fm-av-ink {
+    background: oklch(0.3 0.02 160);
+    color: oklch(0.95 0.015 90);
+  }
+  .dark .fm-av-ink {
+    background: oklch(0.92 0.015 90);
+    color: oklch(0.26 0.025 160);
   }
 }

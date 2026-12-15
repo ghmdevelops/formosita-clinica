@@ -17,8 +17,38 @@
       "$clinicId": {
         "info": {
           ".read": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true",
-          ".write": "auth != null && ((!data.exists() && newData.child('ownerId').val() === auth.uid) || (auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val().matches(/^(admin|gerente)$/) && newData.child('ownerId').val() === data.child('ownerId').val()))",
-          ".validate": "newData.hasChildren(['name', 'ownerId', 'openTime', 'closeTime', 'slotMinutes'])"
+          ".write": "((!data.exists() && newData.child('ownerId').val() === auth.uid) || ((auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true)) && newData.child('ownerId').val() === data.child('ownerId').val() && ((auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' && (root.child('clinics').child($clinicId).child('info').child('require2fa').val() !== true || auth.token.firebase.sign_in_second_factor != null)) || (newData.child('approvalLimit').val() === data.child('approvalLimit').val() && newData.child('idleMinutes').val() === data.child('idleMinutes').val() && newData.child('require2fa').val() === data.child('require2fa').val() && newData.child('pixKey').val() === data.child('pixKey').val() && newData.child('pixName').val() === data.child('pixName').val() && newData.child('pixCity').val() === data.child('pixCity').val() && newData.child('consentTemplate').val() === data.child('consentTemplate').val() && newData.child('summaryEnabled').val() === data.child('summaryEnabled').val() && newData.child('summaryEmails').val() === data.child('summaryEmails').val() && newData.child('summaryPhone').val() === data.child('summaryPhone').val()))))",
+          ".validate": "newData.hasChildren(['name', 'ownerId', 'openTime', 'closeTime', 'slotMinutes'])",
+          "pixKey": {
+            ".validate": "newData.isString() && newData.val().length <= 100 && (data.val() === newData.val() || (auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin'))"
+          },
+          "pixName": {
+            ".validate": "newData.isString() && newData.val().length <= 100 && (data.val() === newData.val() || (auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin'))"
+          },
+          "pixCity": {
+            ".validate": "newData.isString() && newData.val().length <= 100 && (data.val() === newData.val() || (auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin'))"
+          },
+          "approvalLimit": {
+            ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 100000000 && newData.val() % 1 === 0"
+          },
+          "idleMinutes": {
+            ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 480 && newData.val() % 1 === 0"
+          },
+          "require2fa": {
+            ".validate": "newData.isBoolean() && (newData.val() !== true || data.val() === true || auth.token.firebase.sign_in_second_factor != null)"
+          },
+          "consentTemplate": {
+            ".validate": "newData.isString() && newData.val().length >= 200 && newData.val().length <= 12000"
+          },
+          "summaryEnabled": {
+            ".validate": "newData.isBoolean()"
+          },
+          "summaryEmails": {
+            ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 300"
+          },
+          "summaryPhone": {
+            ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 20"
+          }
         },
         "members": {
           ".read": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true",
@@ -111,31 +141,107 @@
         },
         "procedures": {
           ".read": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true",
-          ".write": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val().matches(/^(admin|gerente)$/)"
+          ".write": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true)"
         },
         "products": {
           ".read": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true",
           "$productId": {
-            ".write": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val().matches(/^(admin|gerente)$/)",
+            ".write": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true)",
             "quantity": {
               ".write": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio'",
-              ".validate": "newData.isNumber()"
+              ".validate": "newData.isNumber() && (!data.exists() || newData.val() === data.val() || (auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true)) || (newData.parent().child('lastMovement').isString() && !root.child('clinics').child($clinicId).child('stockMovements').child(newData.parent().child('lastMovement').val()).exists() && newData.parent().parent().parent().child('stockMovements').child(newData.parent().child('lastMovement').val()).child('productId').val() === $productId && newData.parent().parent().parent().child('stockMovements').child(newData.parent().child('lastMovement').val()).child('userId').val() === auth.uid && newData.parent().parent().parent().child('stockMovements').child(newData.parent().child('lastMovement').val()).child('delta').isNumber() && (newData.val() - data.val() - newData.parent().parent().parent().child('stockMovements').child(newData.parent().child('lastMovement').val()).child('delta').val()) < 0.0005 && (newData.val() - data.val() - newData.parent().parent().parent().child('stockMovements').child(newData.parent().child('lastMovement').val()).child('delta').val()) > -0.0005))"
+            },
+            "lastMovement": {
+              ".write": "(auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio')",
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 60"
             }
           }
         },
         "stockMovements": {
           ".read": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio'",
           "$movementId": {
-            ".write": "(auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val().matches(/^(admin|gerente)$/)) || (auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio' && !data.exists() && newData.child('userId').val() === auth.uid)"
-          }
+            ".write": "((((auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true)) && (root.child('clinics').child($clinicId).child('info').child('require2fa').val() !== true || auth.token.firebase.sign_in_second_factor != null))) || ((auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio') && !data.exists() && newData.child('userId').val() === auth.uid)) && (newData.hasChildren(['productId', 'productName', 'type', 'quantity', 'reason', 'userId', 'userName', 'createdAt']) && newData.child('type').val().matches(/^(entrada|saida|ajuste)$/) && newData.child('quantity').isNumber() && newData.child('quantity').val() >= 0 && (newData.child('type').val() === 'ajuste' || newData.child('quantity').val() > 0) && (!data.exists() ? (newData.child('userId').val() === auth.uid && (((auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true)) && (root.child('clinics').child($clinicId).child('info').child('require2fa').val() !== true || auth.token.firebase.sign_in_second_factor != null)) || (newData.child('type').val() === 'saida' && newData.child('delta').val() === -newData.child('quantity').val() && (!newData.child('reviewedBy').exists() && (!newData.child('review').exists() || newData.child('review').val() === 'pendente')) && !newData.child('discountId').exists() && ((newData.child('appointmentId').isString() && newData.child('procedureId').isString() && newData.child('expected').isNumber() && newData.child('expected').val() === root.child('clinics').child($clinicId).child('procedures').child(newData.child('procedureId').val()).child('materials').child(newData.child('productId').val()).val() && newData.child('quantity').val() <= newData.child('expected').val() + 0.0005 && $movementId === newData.child('appointmentId').val() + ':' + newData.child('productId').val() && newData.parent().parent().child('appointments').child(newData.child('appointmentId').val()).child('status').val() === 'concluido' && newData.parent().parent().child('appointments').child(newData.child('appointmentId').val()).child('procedureId').val() === newData.child('procedureId').val() && root.child('clinics').child($clinicId).child('appointments').child(newData.child('appointmentId').val()).child('status').val() !== 'concluido') || (newData.child('review').val() === 'pendente' && newData.child('justification').isString() && newData.child('justification').val().length >= 5))))) : (((auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true)) && (root.child('clinics').child($clinicId).child('info').child('require2fa').val() !== true || auth.token.firebase.sign_in_second_factor != null)) && newData.child('productId').val() === data.child('productId').val() && newData.child('productName').val() === data.child('productName').val() && newData.child('type').val() === data.child('type').val() && newData.child('quantity').val() === data.child('quantity').val() && newData.child('delta').val() === data.child('delta').val() && newData.child('reason').val() === data.child('reason').val() && newData.child('appointmentId').val() === data.child('appointmentId').val() && newData.child('purchaseId').val() === data.child('purchaseId').val() && newData.child('procedureId').val() === data.child('procedureId').val() && newData.child('expected').val() === data.child('expected').val() && newData.child('justification').val() === data.child('justification').val() && newData.child('category').val() === data.child('category').val() && newData.child('systemQuantity').val() === data.child('systemQuantity').val() && newData.child('counted').val() === data.child('counted').val() && newData.child('userId').val() === data.child('userId').val() && newData.child('userName').val() === data.child('userName').val() && newData.child('createdAt').val() === data.child('createdAt').val() && (newData.child('review').val() === data.child('review').val() || (data.child('review').val() === 'pendente' && (newData.child('review').val() === 'autorizada' || newData.child('review').val() === 'sem_autorizacao') && newData.child('reviewedBy').val() === auth.uid)) && (newData.child('discountId').val() === data.child('discountId').val() || ((auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' && (root.child('clinics').child($clinicId).child('info').child('require2fa').val() !== true || auth.token.firebase.sign_in_second_factor != null)) && newData.child('review').val() === 'sem_autorizacao' && !data.child('discountId').exists() && newData.parent().parent().child('salaryDiscounts').child(newData.child('discountId').val()).child('memberId').val() === newData.child('userId').val())))))",
+            ".validate": "newData.hasChildren(['productId', 'productName', 'type', 'quantity', 'reason', 'userId', 'userName', 'createdAt']) && newData.child('type').val().matches(/^(entrada|saida|ajuste)$/) && newData.child('quantity').isNumber() && newData.child('quantity').val() >= 0 && (newData.child('type').val() === 'ajuste' || newData.child('quantity').val() > 0) && (!data.exists() ? (newData.child('userId').val() === auth.uid && (((auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true)) && (root.child('clinics').child($clinicId).child('info').child('require2fa').val() !== true || auth.token.firebase.sign_in_second_factor != null)) || (newData.child('type').val() === 'saida' && newData.child('delta').val() === -newData.child('quantity').val() && (!newData.child('reviewedBy').exists() && (!newData.child('review').exists() || newData.child('review').val() === 'pendente')) && !newData.child('discountId').exists() && ((newData.child('appointmentId').isString() && newData.child('procedureId').isString() && newData.child('expected').isNumber() && newData.child('expected').val() === root.child('clinics').child($clinicId).child('procedures').child(newData.child('procedureId').val()).child('materials').child(newData.child('productId').val()).val() && newData.child('quantity').val() <= newData.child('expected').val() + 0.0005 && $movementId === newData.child('appointmentId').val() + ':' + newData.child('productId').val() && newData.parent().parent().child('appointments').child(newData.child('appointmentId').val()).child('status').val() === 'concluido' && newData.parent().parent().child('appointments').child(newData.child('appointmentId').val()).child('procedureId').val() === newData.child('procedureId').val() && root.child('clinics').child($clinicId).child('appointments').child(newData.child('appointmentId').val()).child('status').val() !== 'concluido') || (newData.child('review').val() === 'pendente' && newData.child('justification').isString() && newData.child('justification').val().length >= 5))))) : (((auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true)) && (root.child('clinics').child($clinicId).child('info').child('require2fa').val() !== true || auth.token.firebase.sign_in_second_factor != null)) && newData.child('productId').val() === data.child('productId').val() && newData.child('productName').val() === data.child('productName').val() && newData.child('type').val() === data.child('type').val() && newData.child('quantity').val() === data.child('quantity').val() && newData.child('delta').val() === data.child('delta').val() && newData.child('reason').val() === data.child('reason').val() && newData.child('appointmentId').val() === data.child('appointmentId').val() && newData.child('purchaseId').val() === data.child('purchaseId').val() && newData.child('procedureId').val() === data.child('procedureId').val() && newData.child('expected').val() === data.child('expected').val() && newData.child('justification').val() === data.child('justification').val() && newData.child('category').val() === data.child('category').val() && newData.child('systemQuantity').val() === data.child('systemQuantity').val() && newData.child('counted').val() === data.child('counted').val() && newData.child('userId').val() === data.child('userId').val() && newData.child('userName').val() === data.child('userName').val() && newData.child('createdAt').val() === data.child('createdAt').val() && (newData.child('review').val() === data.child('review').val() || (data.child('review').val() === 'pendente' && (newData.child('review').val() === 'autorizada' || newData.child('review').val() === 'sem_autorizacao') && newData.child('reviewedBy').val() === auth.uid)) && (newData.child('discountId').val() === data.child('discountId').val() || ((auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' && (root.child('clinics').child($clinicId).child('info').child('require2fa').val() !== true || auth.token.firebase.sign_in_second_factor != null)) && newData.child('review').val() === 'sem_autorizacao' && !data.child('discountId').exists() && newData.parent().parent().child('salaryDiscounts').child(newData.child('discountId').val()).child('memberId').val() === newData.child('userId').val()))))",
+            "productId": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+            },
+            "productName": {
+              ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 200"
+            },
+            "delta": {
+              ".validate": "newData.isNumber()"
+            },
+            "reason": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 300"
+            },
+            "appointmentId": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+            },
+            "purchaseId": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+            },
+            "procedureId": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+            },
+            "expected": {
+              ".validate": "newData.isNumber() && newData.val() >= 0"
+            },
+            "justification": {
+              ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 300"
+            },
+            "category": {
+              ".validate": "newData.isString() && newData.val().matches(/^(atendimento|perda|uso_clinica|outro)$/)"
+            },
+            "review": {
+              ".validate": "newData.isString() && newData.val().matches(/^(pendente|autorizada|sem_autorizacao)$/)"
+            },
+            "reviewedBy": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+            },
+            "reviewedByName": {
+              ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 60"
+            },
+            "reviewedAt": {
+              ".validate": "newData.isNumber() && (data.val() === newData.val() || newData.val() === now)"
+            },
+            "reviewNote": {
+              ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 300"
+            },
+            "discountId": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+            },
+            "systemQuantity": {
+              ".validate": "newData.isNumber()"
+            },
+            "counted": {
+              ".validate": "newData.isNumber() && newData.val() >= 0"
+            },
+            "userId": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+            },
+            "userName": {
+              ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 200"
+            },
+            "createdAt": {
+              ".validate": "newData.isNumber()"
+            }
+          },
+          ".indexOn": [
+            "review",
+            "userId",
+            "createdAt"
+          ]
         },
         "appointments": {
           ".read": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio'",
-          ".write": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio'",
           ".indexOn": [
             "date",
             "clientId"
-          ]
+          ],
+          "$appointmentId": {
+            ".write": "(auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio') && (!newData.exists() ? (auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true)) : ((!newData.child('price').exists() || (newData.child('price').isNumber() && newData.child('price').val() >= 0 && newData.child('price').val() <= 100000000)) && (!newData.child('paidAmount').exists() || (newData.child('paidAmount').isNumber() && newData.child('paidAmount').val() >= 0 && newData.child('paidAmount').val() <= 100000000)) && (!newData.child('deposit').exists() || (newData.child('deposit').isNumber() && newData.child('deposit').val() >= 0 && newData.child('deposit').val() <= 100000000)) && (!newData.child('commission').exists() || (newData.child('commission').isNumber() && newData.child('commission').val() >= 0 && newData.child('commission').val() <= 100000000)) && (!newData.child('status').exists() || newData.child('status').val().matches(/^(agendado|confirmado|concluido|cancelado|faltou)$/)) && (!newData.child('paymentStatus').exists() || newData.child('paymentStatus').val().matches(/^(pago|pendente)$/)) && (!data.exists() || newData.child('price').val() === data.child('price').val() || auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true)) && (newData.child('commission').val() === data.child('commission').val() || auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true) || (newData.child('commission').val() >= (newData.child('price').val() * (root.child('clinics').child($clinicId).child('members').child(newData.child('professionalId').val()).child('commissionPct').exists() ? root.child('clinics').child($clinicId).child('members').child(newData.child('professionalId').val()).child('commissionPct').val() : 0) / 100) - 0.5 && newData.child('commission').val() <= (newData.child('price').val() * (root.child('clinics').child($clinicId).child('members').child(newData.child('professionalId').val()).child('commissionPct').exists() ? root.child('clinics').child($clinicId).child('members').child(newData.child('professionalId').val()).child('commissionPct').val() : 0) / 100) + 0.5)) && (data.child('status').val() !== 'concluido' || newData.child('status').val() === 'concluido' || auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true))))",
+            ".validate": "(!newData.child('price').exists() || (newData.child('price').isNumber() && newData.child('price').val() >= 0 && newData.child('price').val() <= 100000000)) && (!newData.child('paidAmount').exists() || (newData.child('paidAmount').isNumber() && newData.child('paidAmount').val() >= 0 && newData.child('paidAmount').val() <= 100000000)) && (!newData.child('deposit').exists() || (newData.child('deposit').isNumber() && newData.child('deposit').val() >= 0 && newData.child('deposit').val() <= 100000000)) && (!newData.child('commission').exists() || (newData.child('commission').isNumber() && newData.child('commission').val() >= 0 && newData.child('commission').val() <= 100000000)) && (!newData.child('status').exists() || newData.child('status').val().matches(/^(agendado|confirmado|concluido|cancelado|faltou)$/)) && (!newData.child('paymentStatus').exists() || newData.child('paymentStatus').val().matches(/^(pago|pendente)$/)) && (!data.exists() || newData.child('price').val() === data.child('price').val() || auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true)) && (newData.child('commission').val() === data.child('commission').val() || auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true) || (newData.child('commission').val() >= (newData.child('price').val() * (root.child('clinics').child($clinicId).child('members').child(newData.child('professionalId').val()).child('commissionPct').exists() ? root.child('clinics').child($clinicId).child('members').child(newData.child('professionalId').val()).child('commissionPct').val() : 0) / 100) - 0.5 && newData.child('commission').val() <= (newData.child('price').val() * (root.child('clinics').child($clinicId).child('members').child(newData.child('professionalId').val()).child('commissionPct').exists() ? root.child('clinics').child($clinicId).child('members').child(newData.child('professionalId').val()).child('commissionPct').val() : 0) / 100) + 0.5)) && (data.child('status').val() !== 'concluido' || newData.child('status').val() === 'concluido' || auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true))"
+          }
         },
         "slots": {
           ".read": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio'",
@@ -149,19 +255,43 @@
           }
         },
         "transactions": {
-          ".read": "((auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val().matches(/^(admin|gerente)$/)) || (auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && query.orderByChild === 'createdBy' && query.equalTo === auth.uid)) || (auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && query.orderByChild === 'createdBy' && query.equalTo === auth.uid)",
+          ".read": "((auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true)) || (auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && query.orderByChild === 'createdBy' && query.equalTo === auth.uid)) || (auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && query.orderByChild === 'createdBy' && query.equalTo === auth.uid)",
           ".indexOn": [
             "date",
             "createdBy"
           ],
           "$transactionId": {
-            ".write": "((auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val().matches(/^(admin|gerente)$/)) || (auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && !data.exists() && newData.child('createdBy').val() === auth.uid)) && (!data.exists() || newData.exists())"
+            ".write": "((((auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true)) && (root.child('clinics').child($clinicId).child('info').child('require2fa').val() !== true || auth.token.firebase.sign_in_second_factor != null))) || (auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && !data.exists() && newData.child('createdBy').val() === auth.uid)) && (!data.exists() || newData.exists()) && (newData.hasChildren(['type', 'category', 'amount', 'date', 'status', 'createdBy', 'createdAt']) && newData.child('type').val().matches(/^(receita|despesa)$/) && newData.child('status').val().matches(/^(pago|pendente|estornado)$/) && newData.child('date').val().matches(/^\\d{4}-\\d{2}-\\d{2}$/) && newData.child('amount').isNumber() && newData.child('amount').val() >= 1 && newData.child('amount').val() <= 100000000 && newData.child('amount').val() % 1 === 0 && (!newData.child('method').exists() || newData.child('method').val().matches(/^(pix|credito|debito|dinheiro)$/)) && (newData.child('status').val() !== 'estornado' || newData.child('reversal').hasChildren(['at', 'by', 'byName', 'reason'])) && !root.child('clinics').child($clinicId).child('closedDays').child(newData.child('date').val()).exists() && (!data.exists() ? (newData.child('createdBy').val() === auth.uid && (((auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true)) && (root.child('clinics').child($clinicId).child('info').child('require2fa').val() !== true || auth.token.firebase.sign_in_second_factor != null)) || (newData.child('type').val() === 'receita' && newData.child('status').val() === 'pago' && newData.child('receipt').val() === true))) : (newData.child('amount').val() === data.child('amount').val() && newData.child('type').val() === data.child('type').val() && newData.child('date').val() === data.child('date').val() && newData.child('category').val() === data.child('category').val() && newData.child('description').val() === data.child('description').val() && newData.child('createdBy').val() === data.child('createdBy').val() && newData.child('createdAt').val() === data.child('createdAt').val() && newData.child('appointmentId').val() === data.child('appointmentId').val() && newData.child('purchaseId').val() === data.child('purchaseId').val() && newData.child('receipt').val() === data.child('receipt').val() && newData.child('installments').val() === data.child('installments').val() && newData.child('installmentValue').val() === data.child('installmentValue').val() && newData.child('fee').val() === data.child('fee').val() && (!data.child('method').exists() || newData.child('method').val() === data.child('method').val()) && (newData.child('approvalId').val() === data.child('approvalId').val() || !data.child('approvalId').exists()) && (data.child('status').val() === newData.child('status').val() || (data.child('status').val() === 'pendente' && (newData.child('status').val() === 'pago' || newData.child('status').val() === 'estornado')) || (data.child('status').val() === 'pago' && newData.child('status').val() === 'estornado')))) && (!(data.child('status').val() !== 'estornado' && newData.child('status').val() === 'estornado') || !((root.child('clinics').child($clinicId).child('info').child('approvalLimit').exists() && root.child('clinics').child($clinicId).child('info').child('approvalLimit').val() > 0) && newData.child('amount').val() >= root.child('clinics').child($clinicId).child('info').child('approvalLimit').val()) || (auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' && (root.child('clinics').child($clinicId).child('info').child('require2fa').val() !== true || auth.token.firebase.sign_in_second_factor != null)) || (newData.child('reversal').child('approvalId').isString() && root.child('clinics').child($clinicId).child('approvals').child(newData.child('reversal').child('approvalId').val()).child('status').val() === 'aprovado' && root.child('clinics').child($clinicId).child('approvals').child(newData.child('reversal').child('approvalId').val()).child('type').val() === 'estorno' && root.child('clinics').child($clinicId).child('approvals').child(newData.child('reversal').child('approvalId').val()).child('targetId').val() === $transactionId && root.child('clinics').child($clinicId).child('approvals').child(newData.child('reversal').child('approvalId').val()).child('amount').val() === newData.child('amount').val() && newData.parent().parent().child('approvals').child(newData.child('reversal').child('approvalId').val()).child('status').val() === 'usado')) && (!(newData.child('type').val() === 'despesa' && newData.child('status').val() === 'pago' && data.child('status').val() !== 'pago') || !((root.child('clinics').child($clinicId).child('info').child('approvalLimit').exists() && root.child('clinics').child($clinicId).child('info').child('approvalLimit').val() > 0) && newData.child('amount').val() >= root.child('clinics').child($clinicId).child('info').child('approvalLimit').val()) || (auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' && (root.child('clinics').child($clinicId).child('info').child('require2fa').val() !== true || auth.token.firebase.sign_in_second_factor != null)) || (newData.child('approvalId').isString() && root.child('clinics').child($clinicId).child('approvals').child(newData.child('approvalId').val()).child('status').val() === 'aprovado' && root.child('clinics').child($clinicId).child('approvals').child(newData.child('approvalId').val()).child('type').val() === 'despesa' && root.child('clinics').child($clinicId).child('approvals').child(newData.child('approvalId').val()).child('targetId').val() === $transactionId && root.child('clinics').child($clinicId).child('approvals').child(newData.child('approvalId').val()).child('amount').val() === newData.child('amount').val() && root.child('clinics').child($clinicId).child('approvals').child(newData.child('approvalId').val()).child('title').val() === newData.child('description').val() && newData.parent().parent().child('approvals').child(newData.child('approvalId').val()).child('status').val() === 'usado')))",
+            ".validate": "newData.hasChildren(['type', 'category', 'amount', 'date', 'status', 'createdBy', 'createdAt']) && newData.child('type').val().matches(/^(receita|despesa)$/) && newData.child('status').val().matches(/^(pago|pendente|estornado)$/) && newData.child('date').val().matches(/^\\d{4}-\\d{2}-\\d{2}$/) && newData.child('amount').isNumber() && newData.child('amount').val() >= 1 && newData.child('amount').val() <= 100000000 && newData.child('amount').val() % 1 === 0 && (!newData.child('method').exists() || newData.child('method').val().matches(/^(pix|credito|debito|dinheiro)$/)) && (newData.child('status').val() !== 'estornado' || newData.child('reversal').hasChildren(['at', 'by', 'byName', 'reason'])) && !root.child('clinics').child($clinicId).child('closedDays').child(newData.child('date').val()).exists() && (!data.exists() ? (newData.child('createdBy').val() === auth.uid && (((auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true)) && (root.child('clinics').child($clinicId).child('info').child('require2fa').val() !== true || auth.token.firebase.sign_in_second_factor != null)) || (newData.child('type').val() === 'receita' && newData.child('status').val() === 'pago' && newData.child('receipt').val() === true))) : (newData.child('amount').val() === data.child('amount').val() && newData.child('type').val() === data.child('type').val() && newData.child('date').val() === data.child('date').val() && newData.child('category').val() === data.child('category').val() && newData.child('description').val() === data.child('description').val() && newData.child('createdBy').val() === data.child('createdBy').val() && newData.child('createdAt').val() === data.child('createdAt').val() && newData.child('appointmentId').val() === data.child('appointmentId').val() && newData.child('purchaseId').val() === data.child('purchaseId').val() && newData.child('receipt').val() === data.child('receipt').val() && newData.child('installments').val() === data.child('installments').val() && newData.child('installmentValue').val() === data.child('installmentValue').val() && newData.child('fee').val() === data.child('fee').val() && (!data.child('method').exists() || newData.child('method').val() === data.child('method').val()) && (newData.child('approvalId').val() === data.child('approvalId').val() || !data.child('approvalId').exists()) && (data.child('status').val() === newData.child('status').val() || (data.child('status').val() === 'pendente' && (newData.child('status').val() === 'pago' || newData.child('status').val() === 'estornado')) || (data.child('status').val() === 'pago' && newData.child('status').val() === 'estornado')))) && (!(data.child('status').val() !== 'estornado' && newData.child('status').val() === 'estornado') || !((root.child('clinics').child($clinicId).child('info').child('approvalLimit').exists() && root.child('clinics').child($clinicId).child('info').child('approvalLimit').val() > 0) && newData.child('amount').val() >= root.child('clinics').child($clinicId).child('info').child('approvalLimit').val()) || (auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' && (root.child('clinics').child($clinicId).child('info').child('require2fa').val() !== true || auth.token.firebase.sign_in_second_factor != null)) || (newData.child('reversal').child('approvalId').isString() && root.child('clinics').child($clinicId).child('approvals').child(newData.child('reversal').child('approvalId').val()).child('status').val() === 'aprovado' && root.child('clinics').child($clinicId).child('approvals').child(newData.child('reversal').child('approvalId').val()).child('type').val() === 'estorno' && root.child('clinics').child($clinicId).child('approvals').child(newData.child('reversal').child('approvalId').val()).child('targetId').val() === $transactionId && root.child('clinics').child($clinicId).child('approvals').child(newData.child('reversal').child('approvalId').val()).child('amount').val() === newData.child('amount').val() && newData.parent().parent().child('approvals').child(newData.child('reversal').child('approvalId').val()).child('status').val() === 'usado')) && (!(newData.child('type').val() === 'despesa' && newData.child('status').val() === 'pago' && data.child('status').val() !== 'pago') || !((root.child('clinics').child($clinicId).child('info').child('approvalLimit').exists() && root.child('clinics').child($clinicId).child('info').child('approvalLimit').val() > 0) && newData.child('amount').val() >= root.child('clinics').child($clinicId).child('info').child('approvalLimit').val()) || (auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' && (root.child('clinics').child($clinicId).child('info').child('require2fa').val() !== true || auth.token.firebase.sign_in_second_factor != null)) || (newData.child('approvalId').isString() && root.child('clinics').child($clinicId).child('approvals').child(newData.child('approvalId').val()).child('status').val() === 'aprovado' && root.child('clinics').child($clinicId).child('approvals').child(newData.child('approvalId').val()).child('type').val() === 'despesa' && root.child('clinics').child($clinicId).child('approvals').child(newData.child('approvalId').val()).child('targetId').val() === $transactionId && root.child('clinics').child($clinicId).child('approvals').child(newData.child('approvalId').val()).child('amount').val() === newData.child('amount').val() && root.child('clinics').child($clinicId).child('approvals').child(newData.child('approvalId').val()).child('title').val() === newData.child('description').val() && newData.parent().parent().child('approvals').child(newData.child('approvalId').val()).child('status').val() === 'usado'))",
+            "reversal": {
+              "at": {
+                ".validate": "newData.isNumber() && (data.exists() || newData.val() === now)"
+              },
+              "by": {
+                ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+              },
+              "byName": {
+                ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 60"
+              },
+              "reason": {
+                ".validate": "newData.isString() && newData.val().length >= 5 && newData.val().length <= 200"
+              },
+              "$other": {
+                ".validate": "false"
+              },
+              "approvalId": {
+                ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+              }
+            },
+            "approvalId": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+            }
           }
         },
         "notices": {
           ".read": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true",
           "$noticeId": {
-            ".write": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val().matches(/^(admin|gerente)$/)",
+            ".write": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true)",
             "readBy": {
               "$uid": {
                 ".write": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && auth.uid === $uid"
@@ -175,7 +305,95 @@
             "status"
           ],
           "$purchaseId": {
-            ".write": "(auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val().matches(/^(admin|gerente)$/)) || (auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && !data.exists() && newData.child('requestedBy').val() === auth.uid && newData.child('status').val() === 'pendente')"
+            ".write": "(auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true)) || (auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && !data.exists() && newData.child('requestedBy').val() === auth.uid && newData.child('status').val() === 'pendente')"
+          }
+        },
+        "suppliers": {
+          ".read": "(auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio')",
+          "$id": {
+            ".write": "(auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true))",
+            ".validate": "newData.hasChildren(['name', 'active', 'createdAt'])",
+            "name": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+            },
+            "contact": {
+              ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 80"
+            },
+            "phone": {
+              ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 20"
+            },
+            "email": {
+              ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 120"
+            },
+            "document": {
+              ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 20"
+            },
+            "city": {
+              ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 60"
+            },
+            "site": {
+              ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 120"
+            },
+            "supplies": {
+              ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 200"
+            },
+            "terms": {
+              ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 200"
+            },
+            "notes": {
+              ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 500"
+            },
+            "active": {
+              ".validate": "newData.isBoolean()"
+            },
+            "createdAt": {
+              ".validate": "newData.isNumber()"
+            },
+            "$other": {
+              ".validate": "false"
+            }
+          }
+        },
+        "supplierPrices": {
+          ".read": "(auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true))",
+          "$supplierId": {
+            "$id": {
+              ".write": "(auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true))",
+              ".validate": "newData.hasChildren(['productName', 'unitCost', 'quantity', 'date', 'at'])",
+              "productId": {
+                ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 80"
+              },
+              "productName": {
+                ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 120"
+              },
+              "unit": {
+                ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 30"
+              },
+              "unitCost": {
+                ".validate": "newData.isNumber() && newData.val() >= 0"
+              },
+              "quantity": {
+                ".validate": "newData.isNumber() && newData.val() > 0"
+              },
+              "packLabel": {
+                ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 30"
+              },
+              "packSize": {
+                ".validate": "newData.isNumber() && newData.val() > 0"
+              },
+              "date": {
+                ".validate": "newData.isString() && newData.val().matches(/^\\d{4}-\\d{2}-\\d{2}$/)"
+              },
+              "purchaseId": {
+                ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 80"
+              },
+              "at": {
+                ".validate": "newData.isNumber()"
+              },
+              "$other": {
+                ".validate": "false"
+              }
+            }
           }
         },
         "notifications": {
@@ -377,20 +595,94 @@
               ".validate": "false"
             },
             "birthDate": {
-              ".validate": "newData.isString() && newData.val().matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/)"
+              ".validate": "newData.isString() && newData.val().matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/)",
+              ".write": "auth != null && auth.uid === $uid"
             },
             "consentVersion": {
               ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 20"
             },
             "source": {
               ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 40"
+            },
+            "avatar": {
+              ".write": "auth != null && auth.uid === $uid",
+              ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 20"
+            },
+            "contactPref": {
+              ".write": "auth != null && auth.uid === $uid",
+              ".validate": "newData.isString() && newData.val().matches(/^(whatsapp|sms|email)$/)"
+            },
+            "profileUpdatedAt": {
+              ".write": "auth != null && auth.uid === $uid",
+              ".validate": "newData.isNumber()"
+            },
+            "address": {
+              ".write": "auth != null && auth.uid === $uid",
+              "cep": {
+                ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 12"
+              },
+              "street": {
+                ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 120"
+              },
+              "number": {
+                ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 20"
+              },
+              "complement": {
+                ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 60"
+              },
+              "neighborhood": {
+                ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 80"
+              },
+              "city": {
+                ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 80"
+              },
+              "state": {
+                ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 2"
+              },
+              "$other": {
+                ".validate": "false"
+              }
             }
-          }
+          },
+          ".indexOn": [
+            "phone",
+            "email"
+          ]
         },
         "portal": {
           "$uid": {
             ".read": "auth != null && auth.uid === $uid",
-            ".write": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio'"
+            ".write": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio'",
+            "requests": {
+              "$rid": {
+                ".write": "auth != null && auth.uid === $uid && !data.exists() && newData.exists() && root.child('publicBooking').child($clinicId).child('enabled').val() === true",
+                ".validate": "newData.hasChildren(['procedureName', 'date', 'start', 'status', 'createdAt']) && (data.exists() || newData.child('status').val() === 'novo')",
+                "procedureName": {
+                  ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 120"
+                },
+                "professionalName": {
+                  ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 100"
+                },
+                "date": {
+                  ".validate": "newData.isString() && newData.val().matches(/^\\d{4}-\\d{2}-\\d{2}$/)"
+                },
+                "start": {
+                  ".validate": "newData.isString() && newData.val().length >= 4 && newData.val().length <= 5"
+                },
+                "status": {
+                  ".validate": "newData.isString() && newData.val().matches(/^(novo|confirmado|recusado)$/)"
+                },
+                "createdAt": {
+                  ".validate": "newData.isNumber() && (data.exists() || newData.val() === now)"
+                },
+                "handledAt": {
+                  ".validate": "newData.isNumber()"
+                },
+                "$other": {
+                  ".validate": "false"
+                }
+              }
+            }
           }
         },
         "chats": {
@@ -421,7 +713,7 @@
         "chatMessages": {
           "$uid": {
             ".read": "(auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio') || (auth != null && auth.uid === $uid)",
-            ".write": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val().matches(/^(admin|gerente)$/) && !newData.exists()",
+            ".write": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true) && !newData.exists()",
             "$msgId": {
               ".write": "!data.exists() && newData.exists() && ((auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio') || (auth != null && root.child('clinics').child($clinicId).child('accounts').child(auth.uid).exists() && auth.uid === $uid))",
               ".validate": "newData.hasChildren(['from', 'authorId', 'authorName', 'text', 'createdAt']) && newData.child('authorId').val() === auth.uid && ((newData.child('from').val() === 'cliente' && auth.uid === $uid) || (newData.child('from').val() === 'equipe' && (auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio')))",
@@ -449,7 +741,7 @@
         "clientNotices": {
           ".read": "(auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio') || (auth != null && root.child('clinics').child($clinicId).child('accounts').child(auth.uid).exists())",
           "$noticeId": {
-            ".write": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val().matches(/^(admin|gerente)$/)",
+            ".write": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true)",
             ".validate": "newData.hasChildren(['title', 'body', 'priority', 'authorName', 'createdAt'])",
             "title": {
               ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
@@ -475,11 +767,11 @@
           }
         },
         "pendings": {
-          ".read": "(auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val().matches(/^(admin|gerente)$/)) || (auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('canAssign').val() === true)",
+          ".read": "(auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true)) || (auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('canAssign').val() === true)",
           "$uid": {
             ".read": "auth != null && auth.uid === $uid",
             "$pendingId": {
-              ".write": "(auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val().matches(/^(admin|gerente)$/)) || (!data.exists() && newData.exists() && root.child('clinics').child($clinicId).child('members').child($uid).child('active').val() === true && (auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('canAssign').val() === true))",
+              ".write": "(auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true)) || (!data.exists() && newData.exists() && root.child('clinics').child($clinicId).child('members').child($uid).child('active').val() === true && (auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('canAssign').val() === true))",
               ".validate": "newData.hasChildren(['title', 'body', 'fromUid', 'fromName', 'createdAt']) && (data.exists() || newData.child('fromUid').val() === auth.uid)",
               "title": {
                 ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 100"
@@ -515,8 +807,8 @@
         },
         "receipts": {
           "$receiptId": {
-            ".read": "(auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val().matches(/^(admin|gerente)$/)) || (auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && data.child('createdBy').val() === auth.uid)",
-            ".write": "(auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val().matches(/^(admin|gerente)$/)) || (auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio' && !data.exists() && newData.exists() && newData.child('createdBy').val() === auth.uid)",
+            ".read": "(auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true)) || (auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && data.child('createdBy').val() === auth.uid)",
+            ".write": "(auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true)) || (auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio' && !data.exists() && newData.exists() && newData.child('createdBy').val() === auth.uid)",
             ".validate": "newData.hasChildren(['image', 'transactionId', 'amount', 'createdBy', 'createdByName', 'createdAt'])",
             "image": {
               ".validate": "newData.isString() && newData.val().beginsWith('data:image/jpeg;base64,') && newData.val().length <= 1500000"
@@ -538,6 +830,9 @@
             },
             "$other": {
               ".validate": "false"
+            },
+            "hash": {
+              ".validate": "newData.isString() && newData.val().length >= 64 && newData.val().length <= 64"
             }
           }
         },
@@ -646,34 +941,37 @@
         "cashDays": {
           ".read": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio'",
           "$key": {
-            ".write": "(auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val().matches(/^(admin|gerente)$/)) || (auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio' && $key.endsWith(auth.uid) && !data.child('closedAt').exists())",
+            ".write": "(auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true)) || (auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio' && $key.endsWith(auth.uid) && !data.child('closedAt').exists())",
             ".validate": "newData.hasChildren(['openedBy', 'openedByName', 'openedAt', 'openingFloat'])",
             "openingFloat": {
               ".validate": "newData.isNumber() && newData.val() >= 0"
             },
             "movements": {
               "$mid": {
-                ".validate": "newData.hasChildren(['type', 'amount', 'reason', 'at', 'by'])",
+                ".validate": "newData.hasChildren(['type', 'amount', 'reason', 'at', 'by']) && (!(!data.exists() && newData.child('type').val() === 'sangria' && (root.child('clinics').child($clinicId).child('info').child('approvalLimit').exists() && root.child('clinics').child($clinicId).child('info').child('approvalLimit').val() > 0) && newData.child('amount').val() >= root.child('clinics').child($clinicId).child('info').child('approvalLimit').val()) || (auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' && (root.child('clinics').child($clinicId).child('info').child('require2fa').val() !== true || auth.token.firebase.sign_in_second_factor != null)) || (newData.child('approvalId').isString() && root.child('clinics').child($clinicId).child('approvals').child(newData.child('approvalId').val()).child('status').val() === 'aprovado' && root.child('clinics').child($clinicId).child('approvals').child(newData.child('approvalId').val()).child('type').val() === 'sangria' && root.child('clinics').child($clinicId).child('approvals').child(newData.child('approvalId').val()).child('targetId').val() === $mid && root.child('clinics').child($clinicId).child('approvals').child(newData.child('approvalId').val()).child('amount').val() === newData.child('amount').val() && root.child('clinics').child($clinicId).child('approvals').child(newData.child('approvalId').val()).child('requestedBy').val() === auth.uid && newData.child('by').val() === auth.uid && newData.parent().parent().parent().parent().child('approvals').child(newData.child('approvalId').val()).child('status').val() === 'usado'))",
                 "type": {
-                  ".validate": "newData.isString() && newData.val().matches(/^(sangria|suprimento)$/)"
+                  ".validate": "newData.isString() && newData.val().matches(/^(sangria|suprimento)$/) && (!data.exists() || data.val() === newData.val())"
                 },
                 "amount": {
-                  ".validate": "newData.isNumber() && newData.val() > 0"
+                  ".validate": "newData.isNumber() && newData.val() > 0 && (!data.exists() || data.val() === newData.val())"
                 },
                 "reason": {
-                  ".validate": "newData.isString() && newData.val().length >= 3 && newData.val().length <= 200"
+                  ".validate": "newData.isString() && newData.val().length >= 3 && newData.val().length <= 200 && (!data.exists() || data.val() === newData.val())"
                 },
                 "at": {
-                  ".validate": "newData.isNumber() && newData.val() === now"
+                  ".validate": "newData.isNumber() && (data.exists() ? data.val() === newData.val() : newData.val() === now)"
                 },
                 "by": {
-                  ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+                  ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80 && (!data.exists() || data.val() === newData.val())"
                 },
                 "byName": {
-                  ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 60"
+                  ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 60 && (!data.exists() || data.val() === newData.val())"
                 },
                 "$other": {
                   ".validate": "false"
+                },
+                "approvalId": {
+                  ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80 && (!data.exists() || data.val() === newData.val())"
                 }
               }
             }
@@ -682,7 +980,7 @@
         "packages": {
           ".read": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio'",
           "$id": {
-            ".write": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val().matches(/^(admin|gerente)$/)",
+            ".write": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true)",
             ".validate": "newData.hasChildren(['name', 'procedureId', 'sessions', 'price', 'validityDays', 'active'])",
             "sessions": {
               ".validate": "newData.isNumber() && newData.val() >= 2 && newData.val() <= 200"
@@ -699,8 +997,8 @@
             "soldBy"
           ],
           "$id": {
-            ".write": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio'",
-            ".validate": "newData.hasChildren(['clientId', 'clientName', 'packageName', 'procedureId', 'total', 'used', 'price', 'soldAt', 'expiresAt'])",
+            ".write": "(auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio') && (!data.exists() ? (newData.child('soldBy').val() === auth.uid && newData.child('price').isNumber() && newData.child('price').val() >= 0 && newData.child('total').isNumber() && newData.child('total').val() >= 1) : (newData.child('price').val() === data.child('price').val() && newData.child('total').val() === data.child('total').val() && newData.child('clientId').val() === data.child('clientId').val() && newData.child('soldBy').val() === data.child('soldBy').val() && newData.child('soldAt').val() === data.child('soldAt').val() || auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true)))",
+            ".validate": "(!data.exists() ? (newData.child('soldBy').val() === auth.uid && newData.child('price').isNumber() && newData.child('price').val() >= 0 && newData.child('total').isNumber() && newData.child('total').val() >= 1) : (newData.child('price').val() === data.child('price').val() && newData.child('total').val() === data.child('total').val() && newData.child('clientId').val() === data.child('clientId').val() && newData.child('soldBy').val() === data.child('soldBy').val() && newData.child('soldAt').val() === data.child('soldAt').val() || auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true)))",
             "used": {
               ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= newData.parent().child('total').val()"
             }
@@ -750,12 +1048,12 @@
           ]
         },
         "privacyRequests": {
-          ".read": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val().matches(/^(admin|gerente)$/)",
+          ".read": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true)",
           ".indexOn": [
             "status"
           ],
           "$id": {
-            ".write": "(auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val().matches(/^(admin|gerente)$/)) || (!data.exists() && newData.child('uid').val() === auth.uid && root.child('clinics').child($clinicId).child('accounts').child(auth.uid).exists())",
+            ".write": "(auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true)) || (!data.exists() && newData.child('uid').val() === auth.uid && root.child('clinics').child($clinicId).child('accounts').child(auth.uid).exists())",
             ".validate": "newData.hasChildren(['uid', 'name', 'email', 'type', 'status', 'createdAt'])",
             "type": {
               ".validate": "newData.isString() && newData.val().matches(/^(exclusao|correcao|acesso)$/)"
@@ -781,7 +1079,7 @@
         "resources": {
           ".read": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true",
           "$id": {
-            ".write": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val().matches(/^(admin|gerente)$/)",
+            ".write": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true)",
             ".validate": "newData.hasChildren(['name', 'kind', 'active']) && newData.child('kind').val().matches(/^(sala|equipamento)$/)"
           }
         },
@@ -800,16 +1098,17 @@
           ".read": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true",
           "$uid": {
             ".write": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (auth.uid === $uid || root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin')",
-            ".validate": "newData.isString() && newData.val().length <= 45000 && newData.val().matches(/^data:image\\/jpeg;base64,/)"
+            ".validate": "newData.isString() && newData.val().length <= 45000 && newData.val().matches(/^data:image\\/jpeg;base64,/)",
+            ".read": "auth != null && root.child('clinics').child($clinicId).child('accounts').child(auth.uid).exists()"
           }
         },
         "trash": {
-          ".read": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val().matches(/^(admin|gerente)$/)",
+          ".read": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true)",
           ".indexOn": [
             "deletedAt"
           ],
           "$id": {
-            ".write": "(auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio' && !data.exists() && newData.exists()) || (auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val().matches(/^(admin|gerente)$/))",
+            ".write": "(auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio' && !data.exists() && newData.exists()) || (auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true))",
             ".validate": "newData.hasChildren(['collection', 'itemId', 'data', 'deletedAt', 'deletedBy']) && newData.child('deletedBy').val() === auth.uid",
             "collection": {
               ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 30"
@@ -871,9 +1170,9 @@
           }
         },
         "bills": {
-          ".read": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val().matches(/^(admin|gerente)$/)",
+          ".read": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true)",
           "$id": {
-            ".write": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val().matches(/^(admin|gerente)$/)",
+            ".write": "(auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' && (root.child('clinics').child($clinicId).child('info').child('require2fa').val() !== true || auth.token.firebase.sign_in_second_factor != null)) || ((auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true)) && data.child('category').val() !== 'salario' && newData.child('category').val() !== 'salario')",
             ".validate": "newData.hasChildren(['name', 'category', 'amount', 'startDate', 'active'])",
             "name": {
               ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
@@ -916,13 +1215,19 @@
             },
             "$other": {
               ".validate": "false"
+            },
+            "payMethod": {
+              ".validate": "newData.isString() && newData.val().matches(/^(pix|credito|debito|dinheiro)$/)"
+            },
+            "payInfo": {
+              ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 200"
             }
           }
         },
         "billPayments": {
-          ".read": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val().matches(/^(admin|gerente)$/)",
+          ".read": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true)",
           "$id": {
-            ".write": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val().matches(/^(admin|gerente)$/)",
+            ".write": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true)",
             ".validate": "newData.hasChildren(['billId', 'month', 'amount', 'paidAt', 'paidBy'])",
             "billId": {
               ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
@@ -1096,26 +1401,510 @@
               }
             }
           }
+        },
+        "accountPhotos": {
+          ".read": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio'",
+          "$uid": {
+            ".read": "auth != null && auth.uid === $uid",
+            ".write": "(auth != null && auth.uid === $uid && root.child('clinics').child($clinicId).child('accounts').child(auth.uid).exists()) || (auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true))",
+            ".validate": "newData.isString() && newData.val().length <= 45000 && newData.val().matches(/^data:image\\/jpeg;base64,/)"
+          }
+        },
+        "closedMonths": {
+          ".read": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio'",
+          "$month": {
+            ".write": "(auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' && (root.child('clinics').child($clinicId).child('info').child('require2fa').val() !== true || auth.token.firebase.sign_in_second_factor != null)) && (!data.exists() || !newData.exists())",
+            ".validate": "$month.matches(/^\\d{4}-\\d{2}$/) && newData.hasChildren(['at', 'by', 'byName', 'summary']) && newData.child('by').val() === auth.uid",
+            "at": {
+              ".validate": "newData.isNumber() && newData.val() === now"
+            },
+            "by": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+            },
+            "byName": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 60"
+            },
+            "note": {
+              ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 300"
+            },
+            "summary": {
+              ".validate": "newData.hasChildren(['income', 'expense', 'profit', 'count', 'digest'])",
+              "income": {
+                ".validate": "newData.isNumber()"
+              },
+              "expense": {
+                ".validate": "newData.isNumber()"
+              },
+              "fees": {
+                ".validate": "newData.isNumber()"
+              },
+              "profit": {
+                ".validate": "newData.isNumber()"
+              },
+              "count": {
+                ".validate": "newData.isNumber()"
+              },
+              "digest": {
+                ".validate": "newData.isString() && newData.val().length >= 64 && newData.val().length <= 64"
+              },
+              "$other": {
+                ".validate": "false"
+              }
+            },
+            "$other": {
+              ".validate": "false"
+            }
+          }
+        },
+        "receiptHashes": {
+          "$hash": {
+            ".read": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio'",
+            ".write": "(auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio' && !data.exists() && newData.exists()) || (auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true))",
+            ".validate": "$hash.matches(/^[0-9a-f]{64}$/) && newData.hasChildren(['transactionId', 'by', 'at']) && newData.child('by').val() === auth.uid",
+            "transactionId": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+            },
+            "by": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+            },
+            "at": {
+              ".validate": "newData.isNumber() && newData.val() === now"
+            },
+            "$other": {
+              ".validate": "false"
+            }
+          }
+        },
+        "approvals": {
+          ".read": "((auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin')) || ((auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio') && query.orderByChild === 'requestedBy' && query.equalTo === auth.uid)",
+          ".indexOn": [
+            "status",
+            "requestedBy"
+          ],
+          "$id": {
+            ".read": "((auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin')) || ((auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio') && data.child('requestedBy').val() === auth.uid)",
+            ".write": "(auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio') && ((!data.exists() && newData.child('requestedBy').val() === auth.uid && newData.child('status').val() === 'pendente' && newData.child('requestedAt').val() === now && (newData.child('type').val() !== 'despesa' || ((auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true)) && (root.child('clinics').child($clinicId).child('info').child('require2fa').val() !== true || auth.token.firebase.sign_in_second_factor != null))) && !newData.child('decidedBy').exists() && !newData.child('usedAt').exists()) || (data.exists() && newData.exists() && newData.child('type').val() === data.child('type').val() && newData.child('amount').val() === data.child('amount').val() && newData.child('title').val() === data.child('title').val() && newData.child('reason').val() === data.child('reason').val() && newData.child('targetId').val() === data.child('targetId').val() && newData.child('requestedBy').val() === data.child('requestedBy').val() && newData.child('requestedByName').val() === data.child('requestedByName').val() && newData.child('requestedAt').val() === data.child('requestedAt').val() && ((data.child('status').val() === 'pendente' && ((auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin') && (root.child('clinics').child($clinicId).child('info').child('require2fa').val() !== true || auth.token.firebase.sign_in_second_factor != null)) && data.child('requestedBy').val() !== auth.uid && (newData.child('status').val() === 'aprovado' || newData.child('status').val() === 'recusado') && newData.child('decidedBy').val() === auth.uid && !newData.child('usedAt').exists()) || (data.child('status').val() === 'pendente' && data.child('requestedBy').val() === auth.uid && newData.child('status').val() === 'cancelado' && !newData.child('decidedBy').exists()) || (data.child('status').val() === 'aprovado' && newData.child('status').val() === 'usado' && newData.child('usedBy').val() === auth.uid && newData.child('decidedBy').val() === data.child('decidedBy').val() && newData.child('decidedAt').val() === data.child('decidedAt').val() && now <= data.child('decidedAt').val() + 172800000 && (data.child('requestedBy').val() === auth.uid || (((auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin') && (root.child('clinics').child($clinicId).child('info').child('require2fa').val() !== true || auth.token.firebase.sign_in_second_factor != null)) && data.child('type').val() !== 'sangria'))))))",
+            ".validate": "newData.hasChildren(['type', 'amount', 'title', 'targetId', 'requestedBy', 'requestedByName', 'requestedAt', 'status'])",
+            "type": {
+              ".validate": "newData.isString() && newData.val().matches(/^(estorno|despesa|sangria)$/)"
+            },
+            "amount": {
+              ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 100000000 && newData.val() % 1 === 0"
+            },
+            "title": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 500"
+            },
+            "reason": {
+              ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 200"
+            },
+            "targetId": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+            },
+            "payload": {
+              "$key": {
+                ".validate": "((newData.isString() && newData.val().length <= 300) || newData.isNumber() || newData.isBoolean()) && (!data.parent().parent().exists() || data.val() === newData.val())"
+              }
+            },
+            "requestedBy": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+            },
+            "requestedByName": {
+              ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 60"
+            },
+            "requestedAt": {
+              ".validate": "newData.isNumber() && (data.val() === newData.val() || newData.val() === now)"
+            },
+            "status": {
+              ".validate": "newData.isString() && newData.val().matches(/^(pendente|aprovado|recusado|cancelado|usado)$/)"
+            },
+            "decidedBy": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+            },
+            "decidedByName": {
+              ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 60"
+            },
+            "decidedAt": {
+              ".validate": "newData.isNumber() && (data.val() === newData.val() || newData.val() === now)"
+            },
+            "decisionNote": {
+              ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 200"
+            },
+            "usedAt": {
+              ".validate": "newData.isNumber() && (data.val() === newData.val() || newData.val() === now)"
+            },
+            "usedBy": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+            },
+            "$other": {
+              ".validate": "false"
+            }
+          }
+        },
+        "salaryDiscounts": {
+          ".read": "((auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true))) || ((auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio') && query.orderByChild === 'memberId' && query.equalTo === auth.uid)",
+          ".indexOn": [
+            "memberId",
+            "month"
+          ],
+          "$id": {
+            ".read": "((auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true))) || ((auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio') && data.child('memberId').val() === auth.uid)",
+            ".write": "(auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio') && ((!data.exists() && (auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' && (root.child('clinics').child($clinicId).child('info').child('require2fa').val() !== true || auth.token.firebase.sign_in_second_factor != null)) && newData.child('createdBy').val() === auth.uid && newData.child('status').val() === 'ativo' && !newData.child('ackAt').exists() && !newData.child('cancelledAt').exists() && newData.child('createdAt').val() === now && root.child('clinics').child($clinicId).child('members').child(newData.child('memberId').val()).exists()) || (data.exists() && (auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio') && data.child('memberId').val() === auth.uid && !data.child('ackAt').exists() && newData.child('ackAt').val() === now && newData.child('memberId').val() === data.child('memberId').val() && newData.child('memberName').val() === data.child('memberName').val() && newData.child('month').val() === data.child('month').val() && newData.child('amount').val() === data.child('amount').val() && newData.child('kind').val() === data.child('kind').val() && newData.child('reason').val() === data.child('reason').val() && newData.child('createdBy').val() === data.child('createdBy').val() && newData.child('createdByName').val() === data.child('createdByName').val() && newData.child('createdAt').val() === data.child('createdAt').val() && newData.child('status').val() === data.child('status').val() && !newData.child('cancelledAt').exists()) || (data.exists() && (auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' && (root.child('clinics').child($clinicId).child('info').child('require2fa').val() !== true || auth.token.firebase.sign_in_second_factor != null)) && data.child('status').val() === 'ativo' && newData.child('status').val() === 'cancelado' && newData.child('cancelledBy').val() === auth.uid && newData.child('cancelledAt').val() === now && newData.child('cancelReason').val().length >= 5 && newData.child('memberId').val() === data.child('memberId').val() && newData.child('memberName').val() === data.child('memberName').val() && newData.child('month').val() === data.child('month').val() && newData.child('amount').val() === data.child('amount').val() && newData.child('kind').val() === data.child('kind').val() && newData.child('reason').val() === data.child('reason').val() && newData.child('createdBy').val() === data.child('createdBy').val() && newData.child('createdByName').val() === data.child('createdByName').val() && newData.child('createdAt').val() === data.child('createdAt').val() && newData.child('ackAt').val() === data.child('ackAt').val()))",
+            ".validate": "newData.hasChildren(['memberId', 'memberName', 'month', 'amount', 'kind', 'reason', 'status', 'createdBy', 'createdByName', 'createdAt'])",
+            "memberId": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+            },
+            "memberName": {
+              ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 60"
+            },
+            "month": {
+              ".validate": "newData.isString() && newData.val().matches(/^\\d{4}-\\d{2}$/)"
+            },
+            "amount": {
+              ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 100000000 && newData.val() % 1 === 0"
+            },
+            "kind": {
+              ".validate": "newData.isString() && newData.val().matches(/^(produto|falta|adiantamento|outro)$/)"
+            },
+            "reason": {
+              ".validate": "newData.isString() && newData.val().length >= 3 && newData.val().length <= 300"
+            },
+            "movementIds": {
+              "$mid": {
+                ".validate": "newData.isBoolean() && newData.val() === true && (!data.parent().parent().exists() || data.exists())"
+              }
+            },
+            "status": {
+              ".validate": "newData.isString() && newData.val().matches(/^(ativo|cancelado)$/)"
+            },
+            "createdBy": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+            },
+            "createdByName": {
+              ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 60"
+            },
+            "createdAt": {
+              ".validate": "newData.isNumber() && (data.exists() ? data.val() === newData.val() : newData.val() === now)"
+            },
+            "ackAt": {
+              ".validate": "newData.isNumber() && (data.val() === newData.val() || newData.val() === now)"
+            },
+            "cancelledBy": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+            },
+            "cancelledByName": {
+              ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 60"
+            },
+            "cancelledAt": {
+              ".validate": "newData.isNumber() && (data.val() === newData.val() || newData.val() === now)"
+            },
+            "cancelReason": {
+              ".validate": "newData.isString() && newData.val().length >= 5 && newData.val().length <= 300"
+            },
+            "$other": {
+              ".validate": "false"
+            }
+          }
+        },
+        "closedDays": {
+          ".read": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio'",
+          "$day": {
+            ".write": "(auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' && (root.child('clinics').child($clinicId).child('info').child('require2fa').val() !== true || auth.token.firebase.sign_in_second_factor != null))",
+            ".validate": "$day.matches(/^\\d{4}-\\d{2}-\\d{2}$/) && newData.isBoolean() && newData.val() === true"
+          }
+        },
+        "returns": {
+          ".read": "(auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio')",
+          ".indexOn": [
+            "status",
+            "dueDate",
+            "appointmentId",
+            "clientId"
+          ],
+          "$id": {
+            ".write": "((auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio') && !data.exists() && newData.child('createdBy').val() === auth.uid && newData.child('createdAt').val() === now && newData.child('status').val() === 'pendente' && !newData.child('returnAppointmentId').exists() && !newData.child('scheduledDate').exists()) || (auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' && (root.child('clinics').child($clinicId).child('info').child('require2fa').val() !== true || auth.token.firebase.sign_in_second_factor != null))",
+            ".validate": "newData.hasChildren(['clientId', 'clientName', 'procedureId', 'procedureName', 'appointmentId', 'originDate', 'dueDate', 'limitDate', 'status', 'createdAt', 'createdBy'])",
+            "clientId": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+            },
+            "clientName": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 120"
+            },
+            "procedureId": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+            },
+            "procedureName": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 120"
+            },
+            "professionalId": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+            },
+            "professionalName": {
+              ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 120"
+            },
+            "appointmentId": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+            },
+            "originDate": {
+              ".validate": "newData.isString() && newData.val().matches(/^\\d{4}-\\d{2}-\\d{2}$/)"
+            },
+            "dueDate": {
+              ".write": "(auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio') && (data.parent().child('status').val() === 'pendente' || data.parent().child('status').val() === 'agendado')",
+              ".validate": "newData.isString() && newData.val().matches(/^\\d{4}-\\d{2}-\\d{2}$/)"
+            },
+            "limitDate": {
+              ".write": "(auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio') && (data.parent().child('status').val() === 'pendente' || data.parent().child('status').val() === 'agendado')",
+              ".validate": "newData.isString() && newData.val().matches(/^\\d{4}-\\d{2}-\\d{2}$/)"
+            },
+            "note": {
+              ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 400"
+            },
+            "status": {
+              ".write": "(auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio') && data.parent().exists()",
+              ".validate": "newData.isString() && newData.val().matches(/^(pendente|agendado|realizado|cancelado)$/) && (!data.exists() || data.val() === newData.val() || (data.val() === 'pendente' && (newData.val() === 'agendado' || newData.val() === 'cancelado' || newData.val() === 'realizado')) || (data.val() === 'agendado' && (newData.val() === 'pendente' || newData.val() === 'realizado' || newData.val() === 'cancelado')))"
+            },
+            "returnAppointmentId": {
+              ".write": "(auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio') && (data.parent().child('status').val() === 'pendente' || data.parent().child('status').val() === 'agendado')",
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+            },
+            "scheduledDate": {
+              ".write": "(auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio') && (data.parent().child('status').val() === 'pendente' || data.parent().child('status').val() === 'agendado')",
+              ".validate": "newData.isString() && newData.val().matches(/^\\d{4}-\\d{2}-\\d{2}$/)"
+            },
+            "events": {
+              "$eid": {
+                ".write": "(auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio') && !data.exists() && newData.exists() && data.parent().parent().exists()",
+                ".validate": "!data.exists() && newData.hasChildren(['at', 'by', 'byName', 'kind'])",
+                "at": {
+                  ".validate": "newData.isNumber() && newData.val() === now"
+                },
+                "by": {
+                  ".validate": "newData.isString() && newData.val() === auth.uid"
+                },
+                "byName": {
+                  ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 60"
+                },
+                "kind": {
+                  ".validate": "newData.isString() && newData.val().matches(/^(criado|agendado|contato|remarcado|prorrogado|faltou|realizado|cancelado)$/)"
+                },
+                "note": {
+                  ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 400"
+                },
+                "date": {
+                  ".validate": "newData.isString() && newData.val().matches(/^\\d{4}-\\d{2}-\\d{2}$/)"
+                },
+                "$other": {
+                  ".validate": "false"
+                }
+              }
+            },
+            "createdAt": {
+              ".validate": "newData.isNumber() && (data.exists() ? data.val() === newData.val() : newData.val() === now)"
+            },
+            "createdBy": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+            },
+            "$other": {
+              ".validate": "false"
+            }
+          }
+        },
+        "consents": {
+          ".read": "(auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio')",
+          ".indexOn": [
+            "clientId",
+            "appointmentId"
+          ],
+          "$id": {
+            ".write": "((auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio') && !data.exists() && newData.child('collectedBy').val() === auth.uid && newData.child('signedAt').val() === now && newData.child('clientTime').val() <= now + 600000 && newData.child('clientTime').val() >= now - 600000 && !newData.child('revoked').exists() && root.child('clinics').child($clinicId).child('clients').child(newData.child('clientId').val()).exists() && newData.parent().parent().child('consentFiles').child($id).child('signature').isString() && newData.child('hasPhoto').val() === newData.parent().parent().child('consentFiles').child($id).child('photo').exists()) || ((auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' && (root.child('clinics').child($clinicId).child('info').child('require2fa').val() !== true || auth.token.firebase.sign_in_second_factor != null)) && !newData.exists())",
+            ".validate": "newData.hasChildren(['clientId', 'clientName', 'procedureName', 'text', 'signerRole', 'signerName', 'imageConsent', 'hasPhoto', 'clientTime', 'signedAt', 'collectedBy', 'collectedByName', 'digest'])",
+            "clientId": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+            },
+            "clientName": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 120"
+            },
+            "procedureId": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+            },
+            "procedureName": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 120"
+            },
+            "appointmentId": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+            },
+            "text": {
+              ".validate": "newData.isString() && newData.val().length >= 200 && newData.val().length <= 12500"
+            },
+            "signerRole": {
+              ".validate": "newData.isString() && newData.val().matches(/^(cliente|responsavel)$/)"
+            },
+            "signerName": {
+              ".validate": "newData.isString() && newData.val().length >= 2 && newData.val().length <= 120"
+            },
+            "signerDocument": {
+              ".validate": "newData.isString() && newData.val().matches(/^\\d{11}$/)"
+            },
+            "imageConsent": {
+              ".validate": "newData.isBoolean()"
+            },
+            "hasPhoto": {
+              ".validate": "newData.isBoolean()"
+            },
+            "clientTime": {
+              ".validate": "newData.isNumber()"
+            },
+            "signedAt": {
+              ".validate": "newData.isNumber() && (data.exists() ? data.val() === newData.val() : newData.val() === now)"
+            },
+            "collectedBy": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+            },
+            "collectedByName": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 120"
+            },
+            "device": {
+              ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 120"
+            },
+            "digest": {
+              ".validate": "newData.isString() && newData.val().matches(/^[0-9a-f]{64}$/)"
+            },
+            "revoked": {
+              ".write": "(auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' && (root.child('clinics').child($clinicId).child('info').child('require2fa').val() !== true || auth.token.firebase.sign_in_second_factor != null)) && data.parent().exists() && !data.exists()",
+              ".validate": "newData.hasChildren(['at', 'by', 'byName', 'reason'])",
+              "at": {
+                ".validate": "newData.isNumber() && newData.val() === now"
+              },
+              "by": {
+                ".validate": "newData.isString() && newData.val() === auth.uid"
+              },
+              "byName": {
+                ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 120"
+              },
+              "reason": {
+                ".validate": "newData.isString() && newData.val().length >= 5 && newData.val().length <= 300"
+              },
+              "$other": {
+                ".validate": "false"
+              }
+            },
+            "$other": {
+              ".validate": "false"
+            }
+          }
+        },
+        "consentFiles": {
+          ".read": "(auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio')",
+          "$id": {
+            ".write": "((auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio') && !data.exists() && newData.parent().parent().child('consents').child($id).child('collectedBy').val() === auth.uid && newData.parent().parent().child('consents').child($id).child('signedAt').val() === now) || ((auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' && (root.child('clinics').child($clinicId).child('info').child('require2fa').val() !== true || auth.token.firebase.sign_in_second_factor != null)) && !newData.exists())",
+            ".validate": "newData.hasChild('signature')",
+            "signature": {
+              ".validate": "newData.isString() && newData.val().beginsWith('data:image/png;base64,') && newData.val().length <= 150000"
+            },
+            "photo": {
+              ".validate": "newData.isString() && newData.val().beginsWith('data:image/jpeg;base64,') && newData.val().length <= 700000"
+            },
+            "$other": {
+              ".validate": "false"
+            }
+          }
+        },
+        "permissions": {
+          ".read": "(auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true)",
+          ".write": "(auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' && (root.child('clinics').child($clinicId).child('info').child('require2fa').val() !== true || auth.token.firebase.sign_in_second_factor != null))",
+          "$role": {
+            ".validate": "$role.matches(/^(gerente|recepcao|profissional|apoio)$/)",
+            "gestao": {
+              ".validate": "$role.matches(/^(gerente|recepcao|profissional|apoio)$/) && newData.isBoolean() && ($role !== 'apoio' || newData.val() === false)"
+            },
+            "$area": {
+              ".validate": "$role.matches(/^(gerente|recepcao|profissional|apoio)$/) && $area.matches(/^(balcao|atendimento|retornos|orcamentos|clientes|saude|pacotes|relacionamento|pagamentos|aprovacoes|estoque|compras|fornecedores|financeiro|contas|folha|procedimentos|avaliacoes|integridade|lixeira|configuracoes)$/) && newData.isBoolean() && ($role !== 'apoio' || $area === 'compras')"
+            }
+          }
+        },
+        "clientHealth": {
+          "$clientId": {
+            ".read": "(auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio' && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('saude').val() === true))",
+            ".write": "((auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() !== 'apoio' && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('saude').val() === true)) && newData.exists() && newData.child('updatedBy').val() === auth.uid && newData.child('updatedAt').val() === now) || ((auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' && (root.child('clinics').child($clinicId).child('info').child('require2fa').val() !== true || auth.token.firebase.sign_in_second_factor != null)) && !newData.exists()) || ((auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true) && (root.child('clinics').child($clinicId).child('info').child('require2fa').val() !== true || auth.token.firebase.sign_in_second_factor != null)) && !newData.exists() && !root.child('clinics').child($clinicId).child('clients').child($clientId).exists())",
+            ".validate": "newData.hasChildren(['updatedAt', 'updatedBy', 'updatedByName'])",
+            "allergies": {
+              ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 600"
+            },
+            "medications": {
+              ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 600"
+            },
+            "conditions": {
+              ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 600"
+            },
+            "pregnancy": {
+              ".validate": "newData.isString() && newData.val().matches(/^(nao|gestante|lactante)$/)"
+            },
+            "skinType": {
+              ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 80"
+            },
+            "previousProcedures": {
+              ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 800"
+            },
+            "habits": {
+              ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 400"
+            },
+            "notes": {
+              ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 1000"
+            },
+            "updatedAt": {
+              ".validate": "newData.isNumber()"
+            },
+            "updatedBy": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+            },
+            "updatedByName": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 120"
+            },
+            "$other": {
+              ".validate": "false"
+            }
+          }
+        },
+        "summaryLog": {
+          ".read": "(auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true))",
+          "$month": {
+            ".write": "(auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin')",
+            ".validate": "$month.matches(/^\\d{4}-\\d{2}$/) && newData.hasChildren(['at'])",
+            "at": {
+              ".validate": "newData.isNumber()"
+            },
+            "to": {
+              ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 300"
+            },
+            "error": {
+              ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 300"
+            },
+            "$other": {
+              ".validate": "false"
+            }
+          }
         }
       }
     },
     "publicBooking": {
       "$clinicId": {
         ".read": "true",
-        ".write": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val().matches(/^(admin|gerente)$/)",
-        ".validate": "newData.hasChildren(['enabled', 'name', 'openTime', 'closeTime', 'slotMinutes'])"
+        ".write": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true)",
+        ".validate": "newData.hasChildren(['enabled', 'name', 'openTime', 'closeTime', 'slotMinutes'])",
+        "pixKey": {
+          ".validate": "newData.isString() && newData.val() === root.child('clinics').child($clinicId).child('info').child('pixKey').val()"
+        }
       }
     },
     "defaultClinic": {
       ".read": "true",
-      ".write": "auth != null && ((!data.exists() && newData.isString() && root.child('clinics').child(newData.val()).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child(newData.val()).child('members').child(auth.uid).child('role').val().matches(/^(admin|gerente)$/)) || (data.exists() && root.child('clinics').child(data.val()).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child(data.val()).child('members').child(auth.uid).child('role').val().matches(/^(admin|gerente)$/) && (!newData.exists() || (newData.isString() && root.child('clinics').child(newData.val()).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child(newData.val()).child('members').child(auth.uid).child('role').val().matches(/^(admin|gerente)$/)))))",
+      ".write": "auth != null && ((!data.exists() && newData.isString() && root.child('clinics').child(newData.val()).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child(newData.val()).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child(newData.val()).child('permissions').child(root.child('clinics').child(newData.val()).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true)) || (data.exists() && root.child('clinics').child(data.val()).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child(data.val()).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child(data.val()).child('permissions').child(root.child('clinics').child(data.val()).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true) && (!newData.exists() || (newData.isString() && root.child('clinics').child(newData.val()).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child(newData.val()).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child(newData.val()).child('permissions').child(root.child('clinics').child(newData.val()).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true)))))",
       ".validate": "newData.isString() && newData.val().length <= 40"
     },
     "publicReviews": {
       "$clinicId": {
         ".read": "true",
         "$token": {
-          ".write": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val().matches(/^(admin|gerente)$/)",
+          ".write": "auth != null && root.child('clinics').child($clinicId).child('members').child(auth.uid).child('active').val() === true && (root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val() === 'admin' || root.child('clinics').child($clinicId).child('permissions').child(root.child('clinics').child($clinicId).child('members').child(auth.uid).child('role').val()).child('gestao').val() === true)",
           ".validate": "newData.hasChildren(['name', 'rating', 'procedureName', 'createdAt'])"
         }
       }

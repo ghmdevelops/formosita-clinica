@@ -3,6 +3,7 @@
 import { CreditCard, Plus, Receipt } from "lucide-react";
 import { useState } from "react";
 import { useSession } from "@/components/auth-provider";
+import { ReverseButton } from "@/components/finance/reverse-button";
 import { CashDesk } from "@/components/payments/cash-desk";
 import { PaymentForm } from "@/components/payments/payment-form";
 import { ReceiptButton } from "@/components/payments/receipt-picker";
@@ -57,7 +58,7 @@ export default function PaymentsPage() {
       )}
 
       <Tabs defaultValue="receber">
-        <TabsList>
+        <TabsList className="h-auto! flex-wrap justify-start">
           <TabsTrigger value="receber">A receber{unpaid.length > 0 && ` (${unpaid.length})`}</TabsTrigger>
           <TabsTrigger value="recebidos">{isAdmin ? "Recebidos no mês" : "Recebidos por mim"}</TabsTrigger>
           <TabsTrigger value="caixa">Caixa do dia</TabsTrigger>
@@ -87,7 +88,7 @@ export default function PaymentsPage() {
                   return (
                     <Card key={item.id} className={late > 0 ? "ring-destructive/40" : undefined}>
                       <CardHeader>
-                        <CardTitle className="flex flex-wrap items-center gap-2">
+                        <CardTitle className="flex flex-wrap items-center gap-2 [overflow-wrap:anywhere]">
                           {item.clientName}
                           {late > 0 ? <Badge variant="destructive">Em atraso há {late} dia(s)</Badge> : <Badge variant="secondary">Hoje</Badge>}
                         </CardTitle>
@@ -128,15 +129,16 @@ export default function PaymentsPage() {
               {receipts.map((item) => (
                 <div key={item.id} className="flex flex-wrap items-center gap-2 rounded-lg border bg-card px-3 py-2 text-sm">
                   <span className="w-20 shrink-0 text-muted-foreground tabular-nums">{formatDate(item.date)}</span>
-                  <span className="min-w-0 flex-1 truncate">{item.description}</span>
+                  <span className="min-w-32 flex-1 break-words sm:min-w-0 sm:truncate">{item.description}</span>
                   {item.method && (
-                    <Badge variant="secondary">
+                    <Badge variant="secondary" className="max-w-full">
                       {PAYMENT_LABEL[item.method]}
                       {formatInstallments(item.installments, item.installmentValue) ? ` · ${formatInstallments(item.installments, item.installmentValue)}` : ""}
                     </Badge>
                   )}
                   <span className="font-semibold tabular-nums">{formatMoney(item.amount)}</span>
                   {item.receipt && <ReceiptButton transactionId={item.id} />}
+                  {!isAdmin && <ReverseButton transaction={item} />}
                 </div>
               ))}
             </>

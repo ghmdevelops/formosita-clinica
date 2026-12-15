@@ -59,11 +59,11 @@ export function ResourcesManager() {
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={submit} className="flex flex-wrap items-end gap-2">
-            <Field label="Nome">{(id) => <Input id={id} className="w-52" maxLength={40} placeholder="Ex.: Laser, Sala 2" value={form.name} onChange={(e) => setForm((prev) => ({ ...prev, name: e.target.value }))} />}</Field>
-            <Field label="Tipo">
+            <Field label="Nome" className="w-full sm:w-auto">{(id) => <Input id={id} className="sm:w-52" maxLength={40} placeholder="Ex.: Laser, Sala 2" value={form.name} onChange={(e) => setForm((prev) => ({ ...prev, name: e.target.value }))} />}</Field>
+            <Field label="Tipo" className="min-w-0 flex-1 sm:flex-none">
               {(id) => (
                 <Select value={form.kind} onValueChange={(kind) => setForm((prev) => ({ ...prev, kind: kind as Resource["kind"] }))}>
-                  <SelectTrigger id={id} className="w-40">
+                  <SelectTrigger id={id} className="w-full sm:w-40">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -83,7 +83,7 @@ export function ResourcesManager() {
             ) : (
               resources.map((item) => (
                 <div key={item.id} className="flex items-center gap-2 rounded-lg border px-3 py-2 text-sm">
-                  <span className="min-w-0 flex-1">
+                  <span className="min-w-0 flex-1 break-words">
                     <strong>{item.name}</strong> <span className="text-xs text-muted-foreground">· {KIND_LABEL[item.kind]}</span>
                   </span>
                   <Switch

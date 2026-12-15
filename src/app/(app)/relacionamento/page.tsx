@@ -10,10 +10,9 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAppointmentsBetween, useClients } from "@/hooks/use-clinic";
-import { errorMessage } from "@/lib/firebase";
 import { formatDate, toISODate, todayISO } from "@/lib/format";
 import { birthdayMessage, comebackMessage, toE164BR } from "@/lib/sms";
-import { appOrigin, sendSingleSms } from "@/lib/sms-client";
+import { appOrigin, openSms } from "@/lib/sms-client";
 import type { Client, WithId } from "@/lib/types";
 
 /** Aniversariantes do mes e clientes que sumiram (sem atendimento ha 60/90 dias), com mensagem pronta por WhatsApp ou SMS. */
@@ -24,7 +23,6 @@ export default function RelationshipPage() {
   const [range] = useState(() => ({ start: toISODate(addDays(new Date(), -365)), end: todayISO() }));
   const visits = useAppointmentsBetween(range.start, range.end);
   const [days, setDays] = useState<60 | 90>(60);
-  const [busy, setBusy] = useState<string | null>(null);
 
   const month = today.slice(5, 7);
   const birthdays = clients
@@ -48,23 +46,13 @@ export default function RelationshipPage() {
     if (!phone) return void toast.error("Este cliente não tem um celular válido.");
     window.open(`https://wa.me/${phone.replace(/\D/g, "")}?text=${encodeURIComponent(text)}`, "_blank", "noopener");
   };
-  async function sms(client: WithId<Client>, text: string) {
-    setBusy(client.id);
-    try {
-      const outcome = await sendSingleSms(session, "cliente", client.phone, text);
-      toast.success(outcome === "enviado" ? "SMS enviado." : "Sem SMS automático ativado: abrimos o WhatsApp com a mensagem pronta (e copiamos o texto). É só enviar.");
-    } catch (error) {
-      toast.error(errorMessage(error));
-    }
-    setBusy(null);
-  }
 
   const actions = (client: WithId<Client>, text: string) => (
-    <div className="flex gap-1.5">
+    <div className="flex flex-wrap gap-1.5">
       <Button variant="outline" size="sm" onClick={() => whatsapp(client, text)}>
         <MessageCircle /> WhatsApp
       </Button>
-      <Button variant="outline" size="sm" disabled={busy === client.id} onClick={() => sms(client, text)}>
+      <Button variant="outline" size="sm" onClick={() => openSms(client.phone, text)}>
         <MessageSquareText /> SMS
       </Button>
     </div>
@@ -91,7 +79,7 @@ export default function RelationshipPage() {
                 return (
                   <div key={client.id} className="flex flex-wrap items-center gap-2 rounded-lg border bg-card px-3 py-2 text-sm">
                     <span className="w-14 shrink-0 font-medium tabular-nums">{client.birthDate && formatDate(client.birthDate, "dd/MM")}</span>
-                    <span className="min-w-0 flex-1 truncate">{client.name}</span>
+                    <span className="min-w-32 flex-1 break-words sm:min-w-0 sm:truncate">{client.name}</span>
                     {isToday && <Badge>Hoje!</Badge>}
                     {actions(client, birthdayMessage(session.clinic.name, client.name))}
                   </div>
@@ -101,7 +89,7 @@ export default function RelationshipPage() {
           </TabsContent>
 
           <TabsContent value="sumidos" className="grid gap-2">
-            <div className="flex gap-2" role="group" aria-label="Sem atendimento há">
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Sem atendimento há">
               {([60, 90] as const).map((value) => (
                 <Button key={value} size="sm" variant={days === value ? "default" : "outline"} aria-pressed={days === value} onClick={() => setDays(value)}>
                   Há mais de {value} dias
@@ -115,7 +103,7 @@ export default function RelationshipPage() {
             ) : (
               gone.map(({ client, last }) => (
                 <div key={client.id} className="flex flex-wrap items-center gap-2 rounded-lg border bg-card px-3 py-2 text-sm">
-                  <span className="min-w-0 flex-1 truncate">{client.name}</span>
+                  <span className="min-w-32 flex-1 break-words sm:min-w-0 sm:truncate">{client.name}</span>
                   <span className="text-muted-foreground">Último atendimento em {formatDate(last)}</span>
                   {actions(client, comebackMessage(session.clinic.name, client.name, `${appOrigin()}/agendar?c=${session.clinicId}`))}
                 </div>

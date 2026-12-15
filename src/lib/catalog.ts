@@ -10,8 +10,11 @@ export interface CatalogProduct {
   unit: string;
   /** Estoque minimo sugerido. */
   min: number;
-  /** Custo unitario de referencia, em centavos. */
+  /** Custo de referencia por medida de uso (ml, U, un...), em centavos. */
   cost: number;
+  /** Embalagem em que vem (ex.: seringa de 1 ml, frasco de 100 U), quando ha. */
+  packLabel?: string;
+  packSize?: number;
 }
 
 export interface CatalogProcedure {
@@ -24,7 +27,7 @@ export interface CatalogProcedure {
   materials: [string, number][];
 }
 
-type P = [category: string, name: string, unit: string, min: number, costReais: number];
+type P = [category: string, name: string, unit: string, min: number, costReais: number, packLabel?: string, packSize?: number];
 type S = [category: string, name: string, minutes: number, priceReais: number, materials: [string, number][]];
 
 const cents = (reais: number) => Math.round(reais * 100);
@@ -74,10 +77,11 @@ const PRODUCTS: P[] = [
   [HIG, "Saco de lixo infectante (pacote)", "pct", 4, 28],
   [HIG, "Desinfetante hospitalar (1 L)", "frasco", 3, 18],
 
-  [INJ, "Toxina botulínica 100U", "frasco", 2, 650],
-  [INJ, "Toxina botulínica 50U", "frasco", 2, 380],
-  [INJ, "Ácido hialurônico 1ml", "seringa", 4, 380],
-  [INJ, "Skinbooster (ácido hialurônico 1 ml)", "seringa", 3, 320],
+  // Injetaveis: contados na medida em que sao usados (U, ml) e comprados em embalagem (frasco, seringa).
+  [INJ, "Toxina botulínica 100U", "U", 200, 6.5, "frasco", 100],
+  [INJ, "Toxina botulínica 50U", "U", 100, 7.6, "frasco", 50],
+  [INJ, "Ácido hialurônico 1ml", "ml", 4, 380, "seringa", 1],
+  [INJ, "Skinbooster (ácido hialurônico 1 ml)", "ml", 3, 320, "seringa", 1],
   [INJ, "Bioestimulador de colágeno", "un", 2, 900],
   [INJ, "Fios de PDO", "un", 10, 15],
   [INJ, "Hialuronidase (ampola)", "ampola", 2, 120],
@@ -167,7 +171,7 @@ const PROCEDURES: S[] = [
   ["Facial", "Radiofrequência facial", 45, 220, [...FACE_BASE, ["Gel condutor (1 kg)", 0.02]]],
   ["Facial", "Revitalização com LED", 30, 120, [...FACE_BASE, ["Máscara facial calmante", 1]]],
 
-  ["Injetáveis", "Aplicação de toxina botulínica", 30, 950, [["Toxina botulínica 100U", 0.5], ["Luvas descartáveis", 1], ["Seringa 1 ml", 1], ["Agulha 30G 13 mm", 2], ["Clorexidina alcoólica 0,5% (1 L)", 0.02], ["Gaze estéril (pacote)", 1]]],
+  ["Injetáveis", "Aplicação de toxina botulínica", 30, 950, [["Toxina botulínica 100U", 50], ["Luvas descartáveis", 1], ["Seringa 1 ml", 1], ["Agulha 30G 13 mm", 2], ["Clorexidina alcoólica 0,5% (1 L)", 0.02], ["Gaze estéril (pacote)", 1]]],
   ["Injetáveis", "Preenchimento labial", 45, 1200, [["Ácido hialurônico 1ml", 1], ["Luvas descartáveis", 1], ["Cânula 25G", 1], ["Anestésico tópico (pomada 30 g)", 0.1], ["Clorexidina alcoólica 0,5% (1 L)", 0.02], ["Gaze estéril (pacote)", 1]]],
   ["Injetáveis", "Preenchimento de olheiras", 45, 1300, [["Ácido hialurônico 1ml", 1], ["Luvas descartáveis", 1], ["Cânula 25G", 1], ["Anestésico tópico (pomada 30 g)", 0.1], ["Gaze estéril (pacote)", 1]]],
   ["Injetáveis", "Preenchimento de sulco nasogeniano", 45, 1300, [["Ácido hialurônico 1ml", 1], ["Luvas descartáveis", 1], ["Cânula 25G", 1], ["Anestésico tópico (pomada 30 g)", 0.1], ["Gaze estéril (pacote)", 1]]],
@@ -207,7 +211,15 @@ const PROCEDURES: S[] = [
   ["Sobrancelhas e cílios", "Manutenção de cílios", 75, 120, [["Cílios fio a fio (bandeja)", 0.25], ["Cola para cílios (5 ml)", 0.05], ["Fita microporosa", 0.05], ["Luvas descartáveis", 1]]],
 ];
 
-export const CATALOG_PRODUCTS: CatalogProduct[] = PRODUCTS.map(([category, name, unit, min, cost]) => ({ category, name, unit, min, cost: cents(cost) }));
+export const CATALOG_PRODUCTS: CatalogProduct[] = PRODUCTS.map(([category, name, unit, min, cost, packLabel, packSize]) => ({
+  category,
+  name,
+  unit,
+  min,
+  // Custo por ml ou U pode ter fracao de centavo (ex.: R$ 6,50 = 650); arredonda a 4 casas.
+  cost: Math.round(cost * 100 * 10000) / 10000,
+  ...(packLabel && packSize ? { packLabel, packSize } : {}),
+}));
 
 export const CATALOG_PROCEDURES: CatalogProcedure[] = PROCEDURES.map(([category, name, durationMin, price, materials]) => ({
   category,
@@ -219,9 +231,6 @@ export const CATALOG_PROCEDURES: CatalogProcedure[] = PROCEDURES.map(([category,
 
 export const PRODUCT_CATEGORIES: string[] = [...new Set(CATALOG_PRODUCTS.map((item) => item.category))];
 export const PROCEDURE_CATEGORIES: string[] = [...new Set(CATALOG_PROCEDURES.map((item) => item.category))];
-
-/** Unidades comuns de estoque (sugestoes no cadastro de produto). */
-export const STOCK_UNITS = ["un", "par", "cx", "pct", "kit", "rolo", "frasco", "pote", "litro", "ml", "kg", "g", "ampola", "seringa", "galão", "fardo", "resma"];
 
 /** Chave de comparacao de nomes: sem acento, sem maiusculas e com espacos normalizados. */
 export const catalogKey = (name: string): string =>

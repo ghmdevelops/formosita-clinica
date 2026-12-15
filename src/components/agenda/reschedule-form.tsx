@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { toast } from "sonner";
 import { useSession } from "@/components/auth-provider";
+import { StartTimeField } from "@/components/agenda/start-time-field";
 import { Field, SubmitButton } from "@/components/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -14,7 +15,7 @@ import { resourceBusy, timeOffRanges } from "@/lib/agenda-rules";
 import { rescheduleAppointment } from "@/lib/actions";
 import { errorMessage } from "@/lib/firebase";
 import { formatDateLong, nowTime, todayISO } from "@/lib/format";
-import { availableStarts, busyRanges, mergeRanges, toMinutes } from "@/lib/schedule";
+import { availableStarts, availableStartsFine, busyRanges, mergeRanges, toMinutes } from "@/lib/schedule";
 import type { Appointment, WithId } from "@/lib/types";
 
 /** Reagendar no proprio atendimento: escolhe nova data, profissional e um horario livre. Mantem cliente, valor e sinal. */
@@ -49,17 +50,11 @@ export function RescheduleForm({
     ...timeOffRanges(timeOff, form.professionalId, form.date),
     ...resourceBusy(appointments, appointment.resourceIds, appointment.id),
   ]);
-  const starts = form.date
-    ? availableStarts({
-        open: session.clinic.openTime,
-        close: session.clinic.closeTime,
-        slotMinutes: session.clinic.slotMinutes,
-        durationMin: duration,
-        busy,
-        notBefore: form.date === clock.today ? clock.now : undefined,
-      })
-    : [];
-  const start = starts.includes(form.start) ? form.start : "";
+  const availability = { open: session.clinic.openTime, close: session.clinic.closeTime, durationMin: duration, busy, notBefore: form.date === clock.today ? clock.now : undefined };
+  const starts = form.date ? availableStarts({ ...availability, slotMinutes: session.clinic.slotMinutes }) : [];
+  // "Outro horario": qualquer um de 15 em 15 minutos que esteja livre (alem dos da grade).
+  const fineStarts = form.date ? availableStartsFine(availability) : [];
+  const start = fineStarts.includes(form.start) ? form.start : "";
   const unchanged = form.date === appointment.date && form.professionalId === appointment.professionalId && start === appointment.start;
 
   async function submit(event: React.FormEvent) {
@@ -107,7 +102,7 @@ export function RescheduleForm({
               <SelectTrigger id={id} className="w-full">
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent className="max-w-(--radix-select-content-available-width)">
                 {options.map((item) => (
                   <SelectItem key={item.id} value={item.id}>
                     {item.name}
@@ -134,21 +129,8 @@ export function RescheduleForm({
         )}
       </div>
 
-      <Field label="Novo horário" hint={starts.length === 0 ? "Sem horários livres neste dia para este profissional. Tente outra data." : undefined}>
-        {(id) => (
-          <Select value={start} onValueChange={(value) => setForm({ ...form, start: value })} disabled={starts.length === 0}>
-            <SelectTrigger id={id} className="w-full">
-              <SelectValue placeholder="Horários disponíveis" />
-            </SelectTrigger>
-            <SelectContent>
-              {starts.map((time) => (
-                <SelectItem key={time} value={time}>
-                  {time}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        )}
+      <Field label="Novo horário" hint={fineStarts.length === 0 ? "Sem horários livres neste dia para este profissional. Tente outra data." : undefined}>
+        {(id) => <StartTimeField id={id} value={form.start} onChange={(time) => setForm({ ...form, start: time })} gridStarts={starts} fineStarts={fineStarts} disabled={fineStarts.length === 0} />}
       </Field>
 
       <p className="text-xs text-muted-foreground">

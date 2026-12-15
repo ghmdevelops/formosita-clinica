@@ -12,15 +12,18 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useClients, useDayAppointments, useMembers, useProcedures, useTimeOff } from "@/hooks/use-clinic";
 import { resourceBusy, timeOffRanges } from "@/lib/agenda-rules";
-import { createAppointment, createClient, SlotTakenError } from "@/lib/actions";
+import { appointmentClientUid, createAppointment, createClient, SlotTakenError } from "@/lib/actions";
+import { whatsappConfirmation } from "@/lib/client-messages";
+import { findMatches } from "@/lib/duplicates";
 import { errorMessage } from "@/lib/firebase";
 import { formatDate, formatDateLong, formatMoney, nowTime, toISODate, todayISO } from "@/lib/format";
-import { availableStarts, busyRanges, mergeRanges } from "@/lib/schedule";
+import { availableStarts, availableStartsFine, busyRanges, mergeRanges } from "@/lib/schedule";
+import { appOrigin, whatsappLinkTo } from "@/lib/sms-client";
 import type { Client, Member, Procedure, WithId } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 /* O chat e uma maquina de estados: cada resposta do usuario avanca um passo e preenche o rascunho. */
-type Step = "procedure" | "professional" | "date" | "time" | "client" | "phone" | "confirm" | "saving" | "done";
+type Step = "procedure" | "professional" | "date" | "time" | "client" | "phone" | "dup" | "confirm" | "saving" | "done";
 
 interface Draft {
   procedure?: WithId<Procedure>;
@@ -33,6 +36,10 @@ interface Draft {
   assigned?: WithId<Member>;
   client?: WithId<Client>;
   newClient?: { name: string; phone?: string };
+  /** Fichas que ja usam o telefone digitado para um cliente novo (a pessoa escolhe usar uma delas ou cadastrar mesmo assim). */
+  duplicates?: WithId<Client>[];
+  /** Depois de agendar: quem e o cliente e se ele ja ve o horario no portal. */
+  result?: { clientName: string; phone?: string; hasAccount: boolean };
 }
 
 interface Message {
@@ -49,6 +56,7 @@ interface ChatState {
 type ChatAction =
   | { type: "answer"; text: string; reply: string; step: Step; draft?: Draft }
   | { type: "bot"; text: string; step?: Step }
+  | { type: "result"; result: NonNullable<Draft["result"]> }
   | { type: "reset"; greeting: string };
 
 const bot = (text: string): Message => ({ from: "bot", text });
@@ -63,6 +71,8 @@ function reducer(state: ChatState, action: ChatAction): ChatState {
       };
     case "bot":
       return { ...state, step: action.step ?? state.step, messages: [...state.messages, bot(action.text)] };
+    case "result":
+      return { ...state, draft: { ...state.draft, result: action.result } };
     case "reset":
       return { step: "procedure", draft: {}, messages: [bot(action.greeting)] };
   }
@@ -106,7 +116,7 @@ function Bubble({ from, children }: { from: Message["from"]; children: React.Rea
 
 function Chip({ children, onClick }: { children: React.ReactNode; onClick: () => void }) {
   return (
-    <Button variant="outline" size="lg" className="h-auto min-h-9 rounded-full py-1.5 whitespace-normal" onClick={onClick}>
+    <Button variant="outline" size="lg" className="h-auto min-h-9 max-w-full rounded-full py-1.5 whitespace-normal [overflow-wrap:anywhere]" onClick={onClick}>
       {children}
     </Button>
   );
@@ -141,19 +151,14 @@ export default function ChatPage() {
       ...timeOffRanges(timeOff, member.id, draft.date ?? today),
       ...resourceBusy(appointments, draft.procedure?.resourceIds),
     ]);
-    const starts = draft.procedure
-      ? availableStarts({
-          open: clinic.openTime,
-          close: clinic.closeTime,
-          slotMinutes: clinic.slotMinutes,
-          durationMin: draft.procedure.durationMin,
-          busy,
-          notBefore: draft.notBefore,
-        })
-      : [];
-    return { member, busy, starts };
+    const window = draft.procedure ? { open: clinic.openTime, close: clinic.closeTime, durationMin: draft.procedure.durationMin, busy, notBefore: draft.notBefore } : null;
+    const starts = window ? availableStarts({ ...window, slotMinutes: clinic.slotMinutes }) : [];
+    // Alem dos horarios da grade (botoes), quem digita pode pedir qualquer um de 15 em 15 minutos que esteja livre.
+    const fine = window ? availableStartsFine(window) : [];
+    return { member, busy, starts, fine };
   });
   const starts = [...new Set(availability.flatMap((item) => item.starts))].sort();
+  const fineStarts = [...new Set(availability.flatMap((item) => item.fine))].sort();
   const reservedText =
     availability
       .filter((item) => item.busy.length)
@@ -202,7 +207,7 @@ export default function ChatPage() {
   }
 
   function pickTime(start: string) {
-    const assigned = availability.find((item) => item.starts.includes(start))?.member;
+    const assigned = availability.find((item) => item.fine.includes(start))?.member;
     if (!assigned) return;
     dispatch({ type: "bot", text: `Horários já reservados em ${formatDate(draft.date as string)}:\n${reservedText}` });
     dispatch({
@@ -237,8 +242,19 @@ export default function ChatPage() {
       const client =
         draft.client ?? (draft.newClient && (await createClient(session, draft.newClient.name, draft.newClient.phone ?? "")));
       if (!client) throw new Error("Cliente não informado.");
-      await createAppointment(session, { date, start, client, procedure, professional: assigned });
-      dispatch({ type: "bot", text: `Pronto! ${client.name} está na agenda de ${formatDate(date)} às ${start}.`, step: "done" });
+      const id = await createAppointment(session, { date, start, client, procedure, professional: assigned });
+      // O horario so "volta" para o cliente se a ficha dele estiver ligada a uma conta do portal.
+      const hasAccount = !!(await appointmentClientUid(session, id));
+      dispatch({ type: "result", result: { clientName: client.name, phone: client.phone || undefined, hasAccount } });
+      dispatch({
+        type: "bot",
+        text: `Pronto! ${client.name} está na agenda de ${formatDate(date)} às ${start}, com ${assigned.name}.\n${
+          hasAccount
+            ? "O cliente já vê o horário e quem vai atender no portal dele e recebeu uma mensagem na conversa com a clínica."
+            : "Esse cliente ainda não tem conta no portal (ou a ficha não está ligada a uma), então ele não vê o horário por lá. Envie a confirmação pelo WhatsApp: o texto já convida para criar a conta."
+        }`,
+        step: "done",
+      });
     } catch (error) {
       const taken = error instanceof SlotTakenError;
       dispatch({ type: "bot", text: taken ? `${error.message} Veja os horários atualizados:` : errorMessage(error), step: taken ? "time" : "confirm" });
@@ -290,13 +306,22 @@ export default function ChatPage() {
       else dispatch({ type: "bot", text: "Não entendi a data. Use o formato dia/mês, por exemplo 15/12." });
     } else if (step === "time") {
       const time = value.replace("h", ":").replace(/^(\d):/, "0$1:");
-      const match = starts.find((item) => item === time || item === `${time.padStart(2, "0")}:00`);
+      const match = fineStarts.find((item) => item === time || item === `${time.padStart(2, "0")}:00`);
       if (match) pickTime(match);
-      else dispatch({ type: "bot", text: `${value} não está disponível. Escolha um dos horários livres abaixo.` });
+      else dispatch({ type: "bot", text: `${value} não está disponível. Escolha um dos horários livres abaixo ou digite outro de 15 em 15 minutos (ex.: 14:15).` });
     } else if (step === "phone") {
       const name = draft.newClient?.name ?? "";
       const phone = normalize(value) === "pular" ? undefined : value;
-      dispatch({ type: "answer", text: value, reply: summary(name), step: "confirm", draft: { newClient: { name, phone } } });
+      const same = phone ? findMatches({ name, phone }, clients).filter((match) => match.reasons.includes("telefone")) : [];
+      if (same.length > 0) {
+        dispatch({
+          type: "answer",
+          text: value,
+          reply: `Já existe cadastro com este telefone: ${same.map((match) => match.client.name).join(", ")}. Quer usar essa ficha? Assim o cliente vê o horário no portal dele, sem duplicar o cadastro.`,
+          step: "dup",
+          draft: { newClient: { name, phone }, duplicates: same.map((match) => match.client) },
+        });
+      } else dispatch({ type: "answer", text: value, reply: summary(name), step: "confirm", draft: { newClient: { name, phone } } });
     }
   }
 
@@ -307,7 +332,7 @@ export default function ChatPage() {
     procedure: "Digite ou escolha o procedimento",
     professional: "Digite ou escolha o profissional",
     date: "Digite a data, ex.: 15/12",
-    time: "Digite o horário, ex.: 14:30",
+    time: "Digite o horário (de 15 em 15 min), ex.: 14:15",
     client: "Nome do cliente",
     phone: "Telefone do cliente",
   };
@@ -322,10 +347,10 @@ export default function ChatPage() {
 
       <div className="flex h-[calc(100dvh-15rem)] min-h-96 flex-col overflow-hidden rounded-xl border bg-card lg:h-[calc(100dvh-11rem)]">
         <div className="flex items-center gap-2.5 border-b px-3 py-2.5">
-          <div className="flex size-9 items-center justify-center rounded-full bg-primary text-primary-foreground">
+          <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">
             <Bot className="size-5" />
           </div>
-          <div className="leading-tight">
+          <div className="min-w-0 leading-tight">
             <p className="text-sm font-medium">Assistente de agendamento</p>
             <p className="text-xs text-muted-foreground">Agenda de {clinic.name} em tempo real</p>
           </div>
@@ -418,10 +443,24 @@ export default function ChatPage() {
                   }}
                 >
                   {client.name}
+                  {client.uid ? " · portal" : ""}
                 </Chip>
               ))}
             {step === "client" && text.trim() && (
               <Chip onClick={() => registerNewClient(text.trim())}>Cadastrar “{text.trim()}” como novo</Chip>
+            )}
+            {step === "dup" && (
+              <>
+                {(draft.duplicates ?? []).map((client) => (
+                  <Chip key={client.id} onClick={() => pickClient(client)}>
+                    Usar {client.name}
+                    {client.uid ? " (tem conta no portal)" : ""}
+                  </Chip>
+                ))}
+                <Chip onClick={() => dispatch({ type: "answer", text: "Cadastrar mesmo assim", reply: summary(draft.newClient?.name ?? ""), step: "confirm", draft: { duplicates: undefined } })}>
+                  Cadastrar mesmo assim (é outra pessoa)
+                </Chip>
+              </>
             )}
             {step === "confirm" && (
               <>
@@ -434,6 +473,25 @@ export default function ChatPage() {
             {step === "saving" && <Spinner className="text-primary" />}
             {step === "done" && (
               <>
+                {draft.result?.phone && !draft.result.hasAccount && draft.procedure && draft.assigned && draft.date && draft.start && (
+                  <Button size="lg" className="rounded-full" asChild>
+                    <a
+                      href={whatsappLinkTo(
+                        draft.result.phone,
+                        whatsappConfirmation(
+                          clinic.name,
+                          draft.result.clientName,
+                          { procedureName: draft.procedure.name, date: draft.date, start: draft.start, professionalName: draft.assigned.name },
+                          `${appOrigin()}/conta?c=${session.clinicId}`,
+                        ),
+                      )}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      Enviar confirmação pelo WhatsApp
+                    </a>
+                  </Button>
+                )}
                 <Chip onClick={() => dispatch({ type: "reset", greeting })}>Novo agendamento</Chip>
                 <Button variant="outline" size="lg" className="rounded-full" asChild>
                   <Link href={`/agenda?data=${draft.date}`}>Ver na agenda</Link>

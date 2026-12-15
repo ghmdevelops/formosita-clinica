@@ -27,7 +27,7 @@ function Bars({ rows, empty }: { rows: { label: string; value: number }[]; empty
       {rows.map((row) => (
         <li key={row.label} className="grid gap-1 text-sm">
           <div className="flex items-baseline justify-between gap-2">
-            <span className="min-w-0 truncate">{row.label}</span>
+            <span className="min-w-0 break-words sm:truncate">{row.label}</span>
             <span className="shrink-0 font-medium tabular-nums">
               {formatMoney(row.value)} <span className="text-xs font-normal text-muted-foreground">{Math.round((row.value / total) * 100)}%</span>
             </span>
@@ -71,7 +71,7 @@ export function FinanceOverview({
 
   return (
     <div className="grid gap-4">
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div className="grid gap-3 md:grid-cols-3">
         <StatCard title="Atendimentos concluídos" value={String(done.length)} icon={CalendarCheck} tone="success" />
         <StatCard title="Ticket médio" value={formatMoney(ticket)} hint="Valor médio por atendimento concluído" icon={Receipt} />
         <StatCard

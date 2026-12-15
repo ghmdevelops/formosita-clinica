@@ -159,8 +159,8 @@ function QuoteForm({ onDone }: { onDone: () => void }) {
         {items.length > 0 && (
           <ul className="grid gap-1.5">
             {items.map((item, index) => (
-              <li key={item.procedureId} className="flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-sm">
-                <span className="min-w-0 flex-1 truncate">{item.name}</span>
+              <li key={item.procedureId} className="flex flex-wrap items-center gap-2 rounded-lg border px-2.5 py-1.5 text-sm">
+                <span className="min-w-full flex-1 truncate sm:min-w-0">{item.name}</span>
                 <div className="w-32">
                   <label className="sr-only" htmlFor={`price-${item.procedureId}`}>
                     Valor de {item.name}
@@ -238,7 +238,7 @@ function QuoteCard({ quote, now, onSchedule }: { quote: WithId<Quote>; now: numb
   return (
     <li className="grid gap-2 rounded-xl border bg-card p-3">
       <div className="flex flex-wrap items-center gap-2">
-        <p className="min-w-0 flex-1 font-medium">
+        <p className="min-w-full flex-1 font-medium sm:min-w-0">
           {quote.clientName}
           <span className="ml-2 text-xs font-normal text-muted-foreground">
             {quote.phone ? `${formatPhone(quote.phone)} · ` : ""}
@@ -248,7 +248,7 @@ function QuoteCard({ quote, now, onSchedule }: { quote: WithId<Quote>; now: numb
         <Badge variant="outline" className={cn(SHOWN_STYLE[status])}>
           {SHOWN_LABEL[status]}
         </Badge>
-        <span className="font-semibold tabular-nums">{formatMoney(quote.total)}</span>
+        <span className="ml-auto font-semibold tabular-nums">{formatMoney(quote.total)}</span>
       </div>
       <p className="text-sm text-muted-foreground">
         {quote.items.map((item) => item.name).join(", ")}
@@ -265,6 +265,7 @@ function QuoteCard({ quote, now, onSchedule }: { quote: WithId<Quote>; now: numb
                 key={item.procedureId}
                 size="sm"
                 variant={scheduled[item.procedureId] ? "ghost" : "default"}
+                className="h-auto min-h-7 max-w-full py-1 text-left whitespace-normal [overflow-wrap:anywhere]"
                 disabled={!!scheduled[item.procedureId]}
                 onClick={() =>
                   onSchedule({

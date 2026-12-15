@@ -6,6 +6,7 @@ import { useSession } from "@/components/auth-provider";
 import { useMembers, useProcedures, useTimeOff } from "@/hooks/use-clinic";
 import { useValue } from "@/hooks/use-realtime";
 import { firebase } from "@/lib/firebase";
+import { instantWindow } from "@/lib/online-booking";
 import type { PublicBooking } from "@/lib/types";
 
 /**
@@ -37,6 +38,7 @@ export function PublicBookingSync() {
     if (loadingProcedures || loadingMembers || loadingTimeOff) return;
     const today = new Date().toISOString().slice(0, 10);
     const enabled = clinic.publicBooking === true;
+    const instant = enabled ? instantWindow(clinic, clinic.openTime) : null;
     const snapshot: PublicBooking = {
       enabled,
       name: clinic.name,
@@ -45,6 +47,7 @@ export function PublicBookingSync() {
       slotMinutes: clinic.slotMinutes,
       workDays: clinic.workDays ?? [],
       depositPct: clinic.depositPct ?? 0,
+      ...(instant ? { instant } : {}),
       ...(enabled && clinic.pixKey && { pixKey: clinic.pixKey, pixName: clinic.pixName ?? clinic.name, pixCity: clinic.pixCity ?? "Brasil" }),
       ...(enabled && {
         procedures: Object.fromEntries(
@@ -61,11 +64,15 @@ export function PublicBookingSync() {
                 ...(item.resourceIds?.length ? { resourceIds: item.resourceIds } : {}),
                 ...(item.photoUrl ? { photoUrl: item.photoUrl } : {}),
                 ...(item.beforeAfterUrl ? { beforeAfterUrl: item.beforeAfterUrl } : {}),
+                ...(item.requestOnly ? { requestOnly: true } : {}),
               },
             ]),
         ),
         professionals: Object.fromEntries(
-          professionals.map((item) => [item.id, { name: item.name, ...(item.jobTitle ? { jobTitle: item.jobTitle } : {}) }]),
+          professionals.map((item) => [
+            item.id,
+            { name: item.name, ...(item.jobTitle ? { jobTitle: item.jobTitle } : {}), ...(item.avatar ? { avatar: item.avatar } : {}), ...(item.bio ? { bio: item.bio.slice(0, 400) } : {}) },
+          ]),
         ),
         // Bloqueios que ainda valem, sem o motivo (interno).
         timeOff: timeOff

@@ -1,7 +1,4 @@
-/**
- * Telefones, textos e mensagens de SMS. Funcoes puras (sem React nem Firebase): usadas pelo navegador,
- * pelas rotas /api/sms e /api/cron/daily.
- */
+/** Telefones, textos e mensagens de SMS. Funcoes puras (sem React nem Firebase). */
 
 const MAX_TEXT = 440;
 
@@ -24,18 +21,6 @@ export function samePhone(a: string, b: string): boolean {
   const x = digitsOnly(a);
   const y = digitsOnly(b);
   return x.length >= 8 && y.length >= 8 && x.slice(-8) === y.slice(-8);
-}
-
-/** Sem acentos e simbolos: o SMS fica em 160 caracteres por parte (com acento cairia para 70). */
-export function toGsmText(text: string): string {
-  return text
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[“”]/g, '"')
-    .replace(/[‘’]/g, "'")
-    .replace(/[–—]/g, "-")
-    .replace(/…/g, "...")
-    .replace(/[^\x20-\x7E\n]/g, "");
 }
 
 const firstName = (name: string): string => name.trim().split(/\s+/)[0] ?? "";
@@ -217,6 +202,12 @@ export function birthdayMessage(clinic: string, name: string): string {
 
 export function comebackMessage(clinic: string, name: string, link: string): string {
   return clip(`Ola ${firstName(name)}! Sentimos sua falta na ${clinic}. Que tal agendar seu proximo cuidado? ${link}`, MAX_TEXT);
+}
+
+/** Lembrete de retorno: a pessoa ja pode marcar (da data recomendada ate o prazo limite). `link` e a pagina publica de agendamento, se houver. */
+export function returnMessage(clinic: string, name: string, procedure: string, dueDate: string, limitDate: string, link?: string): string {
+  const short = (iso: string) => iso.split("-").reverse().slice(0, 2).join("/");
+  return clip(`Ola ${firstName(name)}! Seu retorno de ${procedure} na ${clinic} pode ser marcado de ${short(dueDate)} ate ${short(limitDate)}. ${link ? `Agende em ${link}` : "Responda esta mensagem para escolher o horario."}`, MAX_TEXT);
 }
 
 export function reviewMessage(clinic: string, name: string, link: string): string {

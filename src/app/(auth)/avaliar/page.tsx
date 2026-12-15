@@ -72,7 +72,7 @@ function ReviewForm({ clinicId, token }: { clinicId: string; token: string }) {
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       )}
-      <div className="rounded-2xl border bg-card p-4 text-sm">
+      <div className="rounded-2xl border bg-card p-4 text-sm break-words">
         <p className="font-medium">{data.procedureName}</p>
         <p className="text-muted-foreground">
           <span className="first-letter:uppercase">{formatDateLong(data.date)}</span> · com {data.professionalName}

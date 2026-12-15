@@ -5,6 +5,7 @@ import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { useValue } from "@/hooks/use-realtime";
 import { setAuditActor } from "@/lib/actions";
 import { firebase } from "@/lib/firebase";
+import type { AreaKey, Permissions } from "@/lib/permissions";
 import type { Clinic, Member, Role, UserProfile } from "@/lib/types";
 
 interface AuthState {
@@ -13,6 +14,8 @@ interface AuthState {
   profile: UserProfile | null;
   clinic: Clinic | null;
   member: Member | null;
+  /** O que o administrador liberou para cada funcao (null = nada salvo: so o basico). */
+  permissions: Permissions | null;
   loading: boolean;
 }
 
@@ -30,6 +33,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // Os dados da clinica so sao legiveis para a equipe ativa; clientes (cadastro sem liberacao) nem tentam ler.
   const staffClinicId = member.data?.active ? clinicId : null;
   const clinic = useValue<Clinic>(staffClinicId && `clinics/${staffClinicId}/info`);
+  const permissions = useValue<Permissions>(staffClinicId && `clinics/${staffClinicId}/permissions`);
 
   const value = useMemo<AuthState>(
     () => ({
@@ -37,9 +41,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       profile: profile.data,
       clinic: clinic.data,
       member: member.data,
-      loading: user === undefined || profile.loading || member.loading || clinic.loading,
+      permissions: permissions.data,
+      loading: user === undefined || profile.loading || member.loading || clinic.loading || permissions.loading,
     }),
-    [user, profile.data, profile.loading, clinic.data, clinic.loading, member.data, member.loading],
+    [user, profile.data, profile.loading, clinic.data, clinic.loading, member.data, member.loading, permissions.data, permissions.loading],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
@@ -59,11 +64,18 @@ export interface Session {
   clinic: Clinic;
   role: Role;
   jobTitle?: string;
-  /** Acesso a todo o sistema (administrador ou gerente). */
+  /**
+   * Controles de gestao (aprovar compras, estornar, ajustar estoque, mexer em preco...): o administrador, ou a funcao em que o
+   * administrador ligou a "Gestao" em Configuracoes. O gerente, sozinho, nao tem mais.
+   */
   isAdmin: boolean;
   /** So o administrador libera pessoas para a equipe, convida e muda acessos. */
   canRelease: boolean;
   commissionPct: number;
+  /** O que cada funcao pode acessar (definido pelo administrador em Configuracoes). */
+  permissions: Permissions | null;
+  /** Esta pessoa pode abrir esta area? O administrador sempre pode. */
+  can: (area: AreaKey) => boolean;
   /** Prefixo de todos os dados da clinica: `clinics/{clinicId}`. */
   base: string;
 }

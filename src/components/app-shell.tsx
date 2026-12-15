@@ -17,6 +17,7 @@ import {
   Landmark,
   ShieldCheck,
   Trash2,
+  Truck,
   UserRound,
   LayoutDashboard,
   LogOut,
@@ -24,11 +25,14 @@ import {
   Menu,
   MessageCircle,
   MessagesSquare,
+  Monitor,
   Moon,
   Package,
+  Repeat,
   Settings,
   ShoppingCart,
   Sparkles,
+  Stamp,
   Sun,
   TriangleAlert,
   UserCog,
@@ -41,31 +45,37 @@ import {
   type LucideIcon,
   Search,
 } from "lucide-react";
-import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import { useEffect, useMemo, useState } from "react";
 import { SessionProvider, useAuth, useSession, type Session } from "@/components/auth-provider";
+import { BrandSplash } from "@/components/brand-loader";
+import { BrandMark, FlowerWatermark } from "@/components/brand-mark";
 import { ConfirmationSync } from "@/components/agenda/confirmation-sync";
 import { AccountClientSync } from "@/components/clients/account-client-sync";
 import { NotificationsBell } from "@/components/notifications-bell";
-import { DelinquencyAutoSms } from "@/components/payments/delinquency-auto-sms";
 import { CommandPalette } from "@/components/command-palette";
+import { IdleGuard } from "@/components/idle-guard";
+import { SecurityGate } from "@/components/mfa/security-gate";
 import { SessionTracker } from "@/components/session-tracker";
 import { UserAvatar } from "@/components/user-avatar";
 import { PublicBookingSync } from "@/components/public-booking-sync";
-import { Spinner } from "@/components/shared";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
+import { useApprovals } from "@/hooks/use-approvals";
+import { usePendingReturns } from "@/hooks/use-returns";
+import { returnNeedsAttention } from "@/lib/returns";
 import { useUnpaidAppointments } from "@/hooks/use-clinic";
 import { useList, useValue } from "@/hooks/use-realtime";
 import { BRAND } from "@/lib/brand";
@@ -73,7 +83,8 @@ import { amountRemaining } from "@/lib/finance";
 import { firebase } from "@/lib/firebase";
 import { billAttention } from "@/lib/bills";
 import { formatMoney, shiftMonth, todayISO } from "@/lib/format";
-import { hasFullAccess, homeFor, noticeVisible, ROLE_LABEL, type Bill, type BillPayment, type BookingRequest, type ChatThread, type IntakeLink, type Notice, type Pending, type Quote, type ReviewLink, type Role, type WaitlistEntry } from "@/lib/types";
+import { canAccess, hasManagement, type AreaKey } from "@/lib/permissions";
+import { homeFor, noticeVisible, ROLE_LABEL, type Bill, type BillPayment, type BookingRequest, type ChatThread, type IntakeLink, type Notice, type Pending, type Quote, type ReviewLink, type Role, type WaitlistEntry } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 interface NavItem {
@@ -82,6 +93,8 @@ interface NavItem {
   short?: string;
   icon: LucideIcon;
   adminOnly?: boolean;
+  /** Area liberada pelo administrador em Configuracoes (permissoes por funcao). Sem `area`, o item e basico. */
+  area?: AreaKey;
   /** So o administrador (liberacoes: equipe, convites, acessos); o gerente nao ve. */
   releaseOnly?: boolean;
   /** Se informado, so estes acessos veem o item. */
@@ -94,43 +107,47 @@ interface NavItem {
 
 /** Grupos recolhiveis do menu. O Inicio fica solto no topo. */
 const NAV_GROUPS: { id: string; label: string; hrefs: string[] }[] = [
-  { id: "atendimento", label: "Atendimento", hrefs: ["/balcao", "/agenda", "/chat", "/orcamentos", "/solicitacoes", "/espera", "/conversas"] },
+  { id: "atendimento", label: "Atendimento", hrefs: ["/balcao", "/agenda", "/retornos", "/chat", "/orcamentos", "/solicitacoes", "/espera", "/conversas"] },
   { id: "clientes", label: "Clientes", hrefs: ["/clientes", "/pacotes", "/relacionamento", "/avaliacoes"] },
-  { id: "financeiro", label: "Financeiro", hrefs: ["/pagamentos", "/inadimplencias", "/financeiro", "/contas", "/extrato"] },
-  { id: "estoque", label: "Estoque e compras", hrefs: ["/procedimentos", "/estoque", "/compras"] },
+  { id: "financeiro", label: "Financeiro", hrefs: ["/pagamentos", "/aprovacoes", "/inadimplencias", "/financeiro", "/contas", "/folha", "/extrato"] },
+  { id: "estoque", label: "Estoque e compras", hrefs: ["/procedimentos", "/estoque", "/compras", "/fornecedores"] },
   { id: "equipe", label: "Equipe e configurações", hrefs: ["/avisos", "/pendencias", "/perfil", "/equipe", "/auditoria", "/integridade", "/acessos", "/lixeira", "/configuracoes"] },
 ];
 
 const NAV: NavItem[] = [
   { href: "/dashboard", label: "Início", icon: LayoutDashboard },
-  { href: "/balcao", label: "Balcão", icon: ConciergeBell, roles: ["admin", "gerente", "recepcao"] },
+  { href: "/balcao", label: "Balcão", icon: ConciergeBell, area: "balcao" },
   { href: "/agenda", label: "Agenda", icon: CalendarDays, hiddenForSupport: true, labels: { profissional: "Meu dia" } },
-  { href: "/orcamentos", label: "Orçamentos", icon: FileText, roles: ["admin", "gerente", "recepcao"] },
-  { href: "/chat", label: "Agendar por chat", short: "Chat", icon: MessageCircle, hiddenForSupport: true },
-  { href: "/solicitacoes", label: "Solicitações", icon: Inbox, hiddenForSupport: true },
-  { href: "/espera", label: "Lista de espera", icon: Hourglass, hiddenForSupport: true },
-  { href: "/conversas", label: "Conversas", icon: MessagesSquare, hiddenForSupport: true },
-  { href: "/clientes", label: "Clientes", icon: Users, hiddenForSupport: true },
-  { href: "/pagamentos", label: "Pagamentos", icon: CreditCard, roles: ["admin", "gerente", "recepcao"] },
-  { href: "/inadimplencias", label: "Inadimplências", icon: HandCoins, adminOnly: true },
-  { href: "/pacotes", label: "Pacotes", icon: Ticket, roles: ["admin", "gerente", "recepcao"] },
-  { href: "/avaliacoes", label: "Avaliações", icon: Star, adminOnly: true },
+  { href: "/retornos", label: "Retornos", icon: Repeat, area: "retornos", hiddenForSupport: true },
+  { href: "/orcamentos", label: "Orçamentos", icon: FileText, area: "orcamentos" },
+  { href: "/chat", label: "Agendar por chat", short: "Chat", icon: MessageCircle, area: "atendimento", hiddenForSupport: true },
+  { href: "/solicitacoes", label: "Solicitações", icon: Inbox, area: "atendimento", hiddenForSupport: true },
+  { href: "/espera", label: "Lista de espera", icon: Hourglass, area: "atendimento", hiddenForSupport: true },
+  { href: "/conversas", label: "Conversas", icon: MessagesSquare, area: "atendimento", hiddenForSupport: true },
+  { href: "/clientes", label: "Clientes", icon: Users, area: "clientes", hiddenForSupport: true },
+  { href: "/pagamentos", label: "Pagamentos", icon: CreditCard, area: "pagamentos" },
+  { href: "/aprovacoes", label: "Aprovações", icon: Stamp, area: "aprovacoes" },
+  { href: "/inadimplencias", label: "Inadimplências", icon: HandCoins, area: "financeiro" },
+  { href: "/pacotes", label: "Pacotes", icon: Ticket, area: "pacotes" },
+  { href: "/avaliacoes", label: "Avaliações", icon: Star, area: "avaliacoes" },
   { href: "/auditoria", label: "Auditoria", icon: ScrollText, releaseOnly: true },
-  { href: "/relacionamento", label: "Relacionamento", short: "Relac.", icon: Gift, roles: ["admin", "gerente", "recepcao"] },
-  { href: "/extrato", label: "Extrato de ganhos", short: "Extrato", icon: Wallet, roles: ["admin", "gerente", "profissional"] },
-  { href: "/procedimentos", label: "Procedimentos", icon: Sparkles, adminOnly: true, hiddenForSupport: true },
-  { href: "/estoque", label: "Estoque", icon: Package, hiddenForSupport: true },
-  { href: "/compras", label: "Compras", icon: ShoppingCart },
-  { href: "/financeiro", label: "Financeiro", icon: Wallet, adminOnly: true },
-  { href: "/contas", label: "Contas da empresa", short: "Contas", icon: Landmark, adminOnly: true },
+  { href: "/relacionamento", label: "Relacionamento", short: "Relac.", icon: Gift, area: "relacionamento" },
+  { href: "/extrato", label: "Extrato de ganhos", short: "Extrato", icon: Wallet, roles: ["admin", "gerente", "profissional", "recepcao"], labels: { recepcao: "Meu extrato" } },
+  { href: "/folha", label: "Pagamento e salários", short: "Salários", icon: HandCoins, area: "folha" },
+  { href: "/procedimentos", label: "Procedimentos", icon: Sparkles, area: "procedimentos", hiddenForSupport: true },
+  { href: "/estoque", label: "Estoque", icon: Package, area: "estoque", hiddenForSupport: true },
+  { href: "/compras", label: "Compras", icon: ShoppingCart, area: "compras" },
+  { href: "/fornecedores", label: "Fornecedores", icon: Truck, area: "fornecedores", hiddenForSupport: true },
+  { href: "/financeiro", label: "Financeiro", icon: Wallet, area: "financeiro" },
+  { href: "/contas", label: "Contas da empresa", short: "Contas", icon: Landmark, area: "contas" },
   { href: "/avisos", label: "Avisos", icon: Megaphone },
   { href: "/pendencias", label: "Pendências", icon: ClipboardCheck },
   { href: "/perfil", label: "Meu perfil", icon: UserRound },
-  { href: "/equipe", label: "Equipe", icon: UserCog, adminOnly: true, releaseOnly: true },
-  { href: "/integridade", label: "Integridade", icon: ShieldCheck, adminOnly: true },
-  { href: "/lixeira", label: "Lixeira", icon: Trash2, adminOnly: true },
+  { href: "/equipe", label: "Equipe", icon: UserCog, releaseOnly: true },
+  { href: "/integridade", label: "Integridade", icon: ShieldCheck, area: "integridade" },
+  { href: "/lixeira", label: "Lixeira", icon: Trash2, area: "lixeira" },
   { href: "/acessos", label: "Acessos", icon: Fingerprint, releaseOnly: true },
-  { href: "/configuracoes", label: "Configurações", icon: Settings, adminOnly: true },
+  { href: "/configuracoes", label: "Configurações", icon: Settings, area: "configuracoes" },
 ];
 
 const BOTTOM_NAV = ["/dashboard", "/agenda", "/chat", "/avisos"];
@@ -143,10 +160,10 @@ function FullScreen({ children }: { children: React.ReactNode }) {
 export function Brand({ name }: { name?: string }) {
   return (
     <div className="flex min-w-0 items-center gap-2.5">
-      <Image src="/icons/icon-192.png" alt="" width={32} height={32} className="rounded-lg" />
+      <BrandMark />
       <div className="min-w-0 leading-tight">
         <p className="truncate font-heading font-semibold">{name ?? BRAND.name}</p>
-        {name && <p className="text-[11px] text-muted-foreground">{BRAND.short}</p>}
+        {name && <p className="truncate text-[11px] text-muted-foreground">{BRAND.short}</p>}
       </div>
     </div>
   );
@@ -154,7 +171,7 @@ export function Brand({ name }: { name?: string }) {
 
 /** Porteiro da area logada: resolve sessao, redireciona quem nao pode entrar e monta a navegacao. */
 export function AppShell({ children }: { children: React.ReactNode }) {
-  const { user, profile, clinic, member, loading } = useAuth();
+  const { user, profile, clinic, member, permissions, loading } = useAuth();
   const router = useRouter();
 
   const blocked = !!member && !member.active;
@@ -169,7 +186,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [user, incomplete, isClient, router]);
 
   const session = useMemo<Session | null>(() => {
-    if (!user || !profile || !clinic || !member || !member.active) return null;
+    // `loading` cobre as permissoes: sem elas a pessoa veria so o basico por um instante (e cairia na tela errada).
+    if (loading || !user || !profile || !clinic || !member || !member.active) return null;
     return {
       uid: user.uid,
       name: member.name,
@@ -178,12 +196,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       clinic,
       role: member.role,
       jobTitle: member.jobTitle,
-      isAdmin: hasFullAccess(member.role),
+      isAdmin: hasManagement(permissions, member.role),
       canRelease: member.role === "admin",
       commissionPct: member.commissionPct ?? 0,
+      permissions,
+      can: (area) => canAccess(permissions, member.role, area),
       base: `clinics/${profile.clinicId}`,
     };
-  }, [user, profile, clinic, member]);
+  }, [user, profile, clinic, member, permissions, loading]);
 
   if (blocked) {
     return (
@@ -199,43 +219,51 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     );
   }
 
-  if (!session) {
-    return (
-      <FullScreen>
-        <Spinner className="size-6 text-primary" />
-      </FullScreen>
-    );
-  }
+  if (!session) return <BrandSplash />;
 
   return (
     <SessionProvider session={session}>
-      <Chrome>{children}</Chrome>
+      <IdleGuard />
+      <SecurityGate>
+        <Chrome>{children}</Chrome>
+      </SecurityGate>
     </SessionProvider>
   );
 }
 
-/** Contadores do menu, por rota. O acesso "apoio" nao le pedidos, fichas nem conversas (as regras do banco impedem). */
+/**
+ * Contadores do menu, por rota. Cada um so e lido por quem pode abrir a area (permissoes por funcao); o acesso "apoio" nao le
+ * pedidos, fichas nem conversas (as regras do banco impedem).
+ */
 function useBadges(): { badges: Record<string, number>; overdue: { count: number; oldest?: string; total: number } } {
-  const { base, uid, role, isAdmin } = useSession();
-  const support = role === "apoio";
-  // Recepcao e gestao registram pagamentos: veem quantos atendimentos concluidos ainda nao foram pagos.
-  const payments = useUnpaidAppointments(isAdmin || role === "recepcao");
+  const { base, uid, role, isAdmin, can } = useSession();
+  const service = can("atendimento");
+  // Quem registra pagamentos (ou cuida do financeiro) ve quantos atendimentos concluidos ainda nao foram pagos.
+  const payments = useUnpaidAppointments(can("pagamentos") || can("financeiro"));
   const notices = useList<Notice>(`${base}/notices`);
-  const requests = useList<BookingRequest>(support ? null : `${base}/bookingRequests`, { orderBy: "status", equalTo: "novo" });
-  const intakes = useList<IntakeLink>(support ? null : `${base}/intakeLinks`, { orderBy: "status", equalTo: "preenchido" });
-  const chats = useList<ChatThread>(support ? null : `${base}/chats`);
-  const reviews = useList<ReviewLink>(isAdmin ? `${base}/reviewLinks` : null, { orderBy: "status", equalTo: "respondido" });
-  const waiting = useList<WaitlistEntry>(support ? null : `${base}/waitlist`, { orderBy: "status", equalTo: "aguardando" });
-  // Orcamentos aprovados pelo cliente que ainda esperam horario (gestao e recepcao).
-  const approvedQuotes = useList<Quote>(isAdmin || role === "recepcao" ? `${base}/quotes` : null, { orderBy: "status", equalTo: "aprovado" });
+  const requests = useList<BookingRequest>(service ? `${base}/bookingRequests` : null, { orderBy: "status", equalTo: "novo" });
+  const intakes = useList<IntakeLink>(can("clientes") ? `${base}/intakeLinks` : null, { orderBy: "status", equalTo: "preenchido" });
+  const chats = useList<ChatThread>(service ? `${base}/chats` : null);
+  const reviews = useList<ReviewLink>(can("avaliacoes") ? `${base}/reviewLinks` : null, { orderBy: "status", equalTo: "respondido" });
+  const waiting = useList<WaitlistEntry>(service ? `${base}/waitlist` : null, { orderBy: "status", equalTo: "aguardando" });
+  // Orcamentos aprovados pelo cliente que ainda esperam horario.
+  const approvedQuotes = useList<Quote>(can("orcamentos") ? `${base}/quotes` : null, { orderBy: "status", equalTo: "aprovado" });
   // Pendencias dirigidas a mim que ainda nao confirmei ("Estou ciente"): todo mundo da equipe le as proprias.
   const mine = useList<Pending>(`${base}/pendings/${uid}`);
-  // Contas da empresa (so a gestao): atrasadas ou vencendo em ate 3 dias.
-  const bills = useList<Bill>(isAdmin ? `${base}/bills` : null);
-  const billPayments = useList<BillPayment>(isAdmin ? `${base}/billPayments` : null, { orderBy: "month", startAt: shiftMonth(todayISO().slice(0, 7), -4) });
-  const billAlerts = isAdmin ? billAttention(bills.data, billPayments.data, todayISO()) : { overdue: [], soon: [] };
+  // Contas da empresa (area de gestao): atrasadas ou vencendo em ate 3 dias.
+  const seesBills = can("contas");
+  const bills = useList<Bill>(seesBills ? `${base}/bills` : null);
+  const billPayments = useList<BillPayment>(seesBills ? `${base}/billPayments` : null, { orderBy: "month", startAt: shiftMonth(todayISO().slice(0, 7), -4) });
+  const billAlerts = seesBills ? billAttention(bills.data, billPayments.data, todayISO()) : { overdue: [], soon: [] };
+  // Aprovacao do administrador: pedidos para eu decidir e aprovados prontos para eu concluir.
+  const approvals = useApprovals().groups;
+  // Retornos que ja podem (ou estao quase podendo) ser marcados e ainda nao tem data. O profissional ve so os dos proprios atendimentos.
+  const returns = usePendingReturns(can("retornos"));
+  const returnsToBook = returns.data.filter((item) => (role !== "profissional" || item.professionalId === uid) && returnNeedsAttention(item, todayISO())).length;
   return {
     badges: {
+      "/retornos": returnsToBook,
+      "/aprovacoes": approvals.toDecide.length + approvals.toRun.length,
       "/pendencias": mine.data.filter((pending) => !pending.ackAt).length,
       "/avisos": notices.data.filter((notice) => noticeVisible(notice, uid, isAdmin) && !notice.readBy?.[uid]).length,
       "/solicitacoes": requests.data.length,
@@ -245,12 +273,12 @@ function useBadges(): { badges: Record<string, number>; overdue: { count: number
       "/clientes": intakes.data.length,
       "/conversas": chats.data.filter((thread) => (thread.unreadStaff ?? 0) > 0).length,
       "/pagamentos": payments.unpaid.length,
-      "/inadimplencias": isAdmin ? payments.overdue.length : 0,
+      "/inadimplencias": can("financeiro") ? payments.overdue.length : 0,
       "/contas": billAlerts.overdue.length + billAlerts.soon.length,
     },
-    // Inadimplencia: concluidos de dias anteriores sem pagamento registrado. O alerta e so da gestao.
+    // Inadimplencia: concluidos de dias anteriores sem pagamento registrado. O alerta e so de quem cuida do financeiro.
     overdue: {
-      count: isAdmin ? payments.overdue.length : 0,
+      count: can("financeiro") ? payments.overdue.length : 0,
       oldest: payments.overdue[0]?.date,
       total: payments.overdue.reduce((sum, item) => sum + amountRemaining(item), 0),
     },
@@ -281,11 +309,11 @@ function NavLinks({ items, badges, onNavigate }: { items: NavItem[]; badges: Rec
       onClick={onNavigate}
       aria-current={isActive(href) ? "page" : undefined}
       className={cn(
-        "flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground",
-        isActive(href) && "bg-accent text-primary",
+        "group/nav flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground",
+        isActive(href) && "bg-primary/10 font-semibold text-foreground hover:bg-primary/10 dark:bg-primary/15 dark:hover:bg-primary/15",
       )}
     >
-      <Icon className="size-4.5 shrink-0" />
+      <Icon className={cn("size-4.5 shrink-0 transition-colors group-hover/nav:text-primary", isActive(href) && "text-primary")} />
       <span className="flex-1 truncate">{labels?.[role] ?? label}</span>
       {(badges[href] ?? 0) > 0 && (
         <span className="rounded-full bg-primary px-1.5 text-[11px] leading-4.5 font-semibold text-primary-foreground">{badges[href]}</span>
@@ -302,7 +330,7 @@ function NavLinks({ items, badges, onNavigate }: { items: NavItem[]; badges: Rec
         const open = stored[group.id] ?? (group.id === "atendimento" || groupItems.some((item) => isActive(item.href)));
         const pending = groupItems.reduce((sum, item) => sum + (badges[item.href] ?? 0), 0);
         return (
-          <div key={group.id} className="mt-1.5">
+          <div key={group.id} className="mt-3">
             <button
               type="button"
               aria-expanded={open}
@@ -311,7 +339,7 @@ function NavLinks({ items, badges, onNavigate }: { items: NavItem[]; badges: Rec
                 setStored(next);
                 window.localStorage.setItem(NAV_OPEN_KEY, JSON.stringify(next));
               }}
-              className="flex w-full items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase hover:text-foreground"
+              className="flex w-full items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11px] font-semibold tracking-[0.08em] text-muted-foreground/80 uppercase transition-colors hover:text-foreground"
             >
               <ChevronDown className={cn("size-3.5 shrink-0 transition-transform", !open && "-rotate-90")} />
               <span className="flex-1 truncate text-left">{group.label}</span>
@@ -342,8 +370,7 @@ function OfflineBadge() {
 
 function UserMenu() {
   const session = useSession();
-  const { resolvedTheme, setTheme } = useTheme();
-  const dark = resolvedTheme === "dark";
+  const { theme, setTheme } = useTheme();
   const { member } = useAuth();
   return (
     <DropdownMenu>
@@ -365,9 +392,20 @@ function UserMenu() {
             <UserRound /> Meu perfil
           </Link>
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => setTheme(dark ? "light" : "dark")}>
-          {dark ? <Sun /> : <Moon />} Tema {dark ? "claro" : "escuro"}
-        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Aparência</DropdownMenuLabel>
+        <DropdownMenuRadioGroup value={theme ?? "system"} onValueChange={setTheme}>
+          <DropdownMenuRadioItem value="light">
+            <Sun /> Claro
+          </DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="dark">
+            <Moon /> Escuro
+          </DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="system">
+            <Monitor /> Automático
+          </DropdownMenuRadioItem>
+        </DropdownMenuRadioGroup>
+        <DropdownMenuSeparator />
         <DropdownMenuItem variant="destructive" onSelect={() => signOut(firebase().auth)}>
           <LogOut /> Sair
         </DropdownMenuItem>
@@ -384,10 +422,12 @@ function Chrome({ children }: { children: React.ReactNode }) {
   const [searchOpen, setSearchOpen] = useState(false);
   const router = useRouter();
   const support = session.role === "apoio";
+  // O basico (sem `area`) e de todos; o resto so aparece se o administrador liberou a area para a funcao da pessoa.
   const items = NAV.filter(
     (item) =>
       (!item.adminOnly || session.isAdmin) &&
       (!item.releaseOnly || session.canRelease) &&
+      (!item.area || session.can(item.area)) &&
       (!item.roles || item.roles.includes(session.role)) &&
       !(support && item.hiddenForSupport),
   );
@@ -403,7 +443,9 @@ function Chrome({ children }: { children: React.ReactNode }) {
     if (window.sessionStorage.getItem("fmrt-landed")) return;
     window.sessionStorage.setItem("fmrt-landed", "1");
     const home = homeFor(session.role);
-    if (pathname === "/dashboard" && home !== "/dashboard") router.replace(home);
+    if (pathname === "/dashboard" && home !== "/dashboard" && items.some((item) => item.href === home)) router.replace(home);
+    // `items` so muda quando as permissoes mudam; a primeira tela e escolhida uma unica vez por sessao.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pathname, session.role, router]);
 
   // Busca geral: Ctrl+K (ou Cmd+K) em qualquer tela.
@@ -422,31 +464,31 @@ function Chrome({ children }: { children: React.ReactNode }) {
     <div className="flex flex-1">
       <SessionTracker />
       {session.isAdmin && <PublicBookingSync />}
-      {session.isAdmin && <DelinquencyAutoSms />}
       {session.role !== "apoio" && <ConfirmationSync />}
       {session.role !== "apoio" && <AccountClientSync />}
       {!support && <CommandPalette open={searchOpen} onOpenChange={setSearchOpen} screens={items.map(({ href, label, labels, icon }) => ({ href, label: labels?.[session.role] ?? label, icon }))} />}
       {/* Desktop e tablet deitado: menu lateral fixo */}
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 flex-col gap-4 border-r bg-card p-3 lg:flex">
-        <div className="px-1.5 pt-1.5">
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 flex-col gap-5 overflow-hidden border-r border-border/70 bg-menu px-3 py-4 lg:flex">
+        <FlowerWatermark className="-bottom-28 -left-32 -z-10 size-96 text-leaf opacity-[0.1] dark:opacity-[0.08]" />
+        <div className="px-2">
           <Brand name={session.clinic.name} />
         </div>
-        <div className="flex-1 overflow-y-auto">
+        <div className="rolagem-fina -mr-2 flex-1 overflow-y-auto pr-2">
           <NavLinks items={items} badges={badges} />
         </div>
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col lg:pl-60">
-        <header className="sticky top-0 z-20 flex h-14 items-center gap-2 border-b bg-background/90 px-3 backdrop-blur sm:px-5">
+        <header className="sticky top-0 z-20 flex h-14 items-center gap-2 border-b border-border/60 bg-background/80 px-3 backdrop-blur-md sm:px-6">
           <div className="min-w-0 flex-1 lg:hidden">
             <Brand name={session.clinic.name} />
           </div>
           <div className="hidden flex-1 lg:block" />
           <OfflineBadge />
           {!support && (
-            <Button variant="outline" size="sm" onClick={() => setSearchOpen(true)} aria-label="Buscar (Ctrl+K)" className="text-muted-foreground">
+            <Button variant="ghost" size="sm" onClick={() => setSearchOpen(true)} aria-label="Buscar (Ctrl+K)" className="h-8 rounded-full bg-foreground/5 px-3 text-muted-foreground hover:bg-foreground/10 hover:text-foreground">
               <Search /> <span className="hidden sm:inline">Buscar</span>
-              <kbd className="hidden rounded border px-1 text-[10px] md:inline">Ctrl K</kbd>
+              <kbd className="hidden rounded-md bg-background/80 px-1.5 text-[10px] md:inline">Ctrl K</kbd>
             </Button>
           )}
           <NotificationsBell />
@@ -456,10 +498,10 @@ function Chrome({ children }: { children: React.ReactNode }) {
         {(badges["/pendencias"] ?? 0) > 0 && pathname !== "/pendencias" && (
           <Link
             href="/pendencias"
-            className="flex items-center gap-2 border-b border-warning/40 bg-warning/15 px-4 py-2 text-sm font-medium hover:bg-warning/25"
+            className="flex items-start gap-2 border-b border-warning/40 bg-warning/15 px-3 py-2 text-sm font-medium hover:bg-warning/25 sm:items-center sm:px-4"
           >
-            <BellRing className="size-4 shrink-0" />
-            <span className="min-w-0 flex-1">
+            <BellRing className="mt-0.5 size-4 shrink-0 sm:mt-0" />
+            <span className="min-w-0 flex-1 break-words">
               Você tem {badges["/pendencias"]} {badges["/pendencias"] === 1 ? "pendência" : "pendências"} para confirmar.
             </span>
             <span className="shrink-0 underline underline-offset-4">Ver agora</span>
@@ -469,10 +511,10 @@ function Chrome({ children }: { children: React.ReactNode }) {
         {overdue.count > 0 && pathname !== "/inadimplencias" && pathname !== "/pagamentos" && (
           <Link
             href="/inadimplencias"
-            className="flex items-center gap-2 border-b border-destructive/40 bg-destructive/10 px-4 py-2 text-sm font-medium hover:bg-destructive/15"
+            className="flex items-start gap-2 border-b border-destructive/40 bg-destructive/10 px-3 py-2 text-sm font-medium hover:bg-destructive/15 sm:items-center sm:px-4"
           >
-            <TriangleAlert className="size-4 shrink-0 text-destructive" />
-            <span className="min-w-0 flex-1">
+            <TriangleAlert className="mt-0.5 size-4 shrink-0 text-destructive sm:mt-0" />
+            <span className="min-w-0 flex-1 break-words">
               Pagamento em aberto: {overdue.count} atendimento(s) concluído(s) sem pagamento registrado ({formatMoney(overdue.total)}). O mais antigo é do dia{" "}
               {overdue.oldest?.split("-").reverse().slice(0, 2).join("/")}. Verifique com a equipe.
             </span>
@@ -480,7 +522,7 @@ function Chrome({ children }: { children: React.ReactNode }) {
           </Link>
         )}
 
-        <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-5 p-3 pb-24 sm:p-5 sm:pb-24 lg:pb-8">
+        <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-5 p-3 pb-24 sm:p-6 sm:pb-24 lg:px-8 lg:pb-10">
           {restricted ? (
             <div className="rounded-xl border border-dashed px-6 py-12 text-center text-sm text-muted-foreground">
               Esta área não está disponível para o seu acesso.
@@ -493,7 +535,7 @@ function Chrome({ children }: { children: React.ReactNode }) {
 
       {/* Celular e tablet em pe: barra inferior ao alcance do polegar */}
       <nav
-        className="fixed inset-x-0 bottom-0 z-30 grid border-t bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden"
+        className="fixed inset-x-0 bottom-0 z-30 grid border-t border-border/60 bg-background/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden"
         style={{ gridTemplateColumns: `repeat(${bottomItems.length + 1}, minmax(0, 1fr))` }}
       >
         {bottomItems.map(({ href, label, short, labels, icon: Icon }) => {
@@ -504,19 +546,23 @@ function Chrome({ children }: { children: React.ReactNode }) {
               href={href}
               aria-current={active ? "page" : undefined}
               className={cn(
-                "relative flex h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-medium text-muted-foreground",
-                active && "text-primary",
+                "relative flex h-14 min-w-0 flex-col items-center justify-center gap-0.5 px-0.5 text-center text-[10px] font-medium text-muted-foreground [overflow-wrap:anywhere] min-[360px]:text-[11px]",
+                active && "font-semibold text-foreground",
               )}
             >
-              <Icon className="size-5" />
+              <span className={cn("flex h-7 w-12 items-center justify-center rounded-full transition-colors", active && "bg-primary/12 text-primary dark:bg-primary/20")}>
+                <Icon className="size-5" />
+              </span>
               {labels?.[session.role] ?? short ?? label}
               {(badges[href] ?? 0) > 0 && <span className="absolute top-1.5 left-1/2 ml-2 size-2 rounded-full bg-primary" />}
             </Link>
           );
         })}
         <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
-          <SheetTrigger className="relative flex h-14 cursor-pointer flex-col items-center justify-center gap-0.5 text-[11px] font-medium text-muted-foreground">
-            <Menu className="size-5" />
+          <SheetTrigger className="relative flex h-14 min-w-0 cursor-pointer flex-col items-center justify-center gap-0.5 px-0.5 text-center text-[10px] font-medium text-muted-foreground min-[360px]:text-[11px]">
+            <span className="flex h-7 w-12 items-center justify-center rounded-full">
+              <Menu className="size-5" />
+            </span>
             Mais
             {moreBadge && <span className="absolute top-1.5 left-1/2 ml-2 size-2 rounded-full bg-primary" />}
           </SheetTrigger>

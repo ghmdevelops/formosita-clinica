@@ -66,7 +66,7 @@ export function DeleteMemberButton({ member }: { member: WithId<Member> }) {
           {future === null ? (
             <LoadingBlock />
           ) : pendingCount > 0 ? (
-            <div className="grid gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm">
+            <div className="grid gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm break-words">
               <p className="font-medium">
                 {member.name.split(" ")[0]} tem {pendingCount} atendimento(s) marcado(s):
               </p>
@@ -94,7 +94,7 @@ export function DeleteMemberButton({ member }: { member: WithId<Member> }) {
                 <Link href="/agenda">Abrir a Agenda</Link>
               </Button>
             )}
-            <Button type="button" variant="destructive" disabled={pending || future === null} onClick={confirm}>
+            <Button type="button" variant="destructive" className="h-auto min-h-8 shrink py-1 whitespace-normal" disabled={pending || future === null} onClick={confirm}>
               {pending && <Spinner />} {pendingCount > 0 ? `Cancelar ${pendingCount} atendimento(s) e excluir` : "Excluir funcionário"}
             </Button>
           </DialogFooter>

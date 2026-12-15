@@ -25,7 +25,7 @@ export function InsightsList({ insights, limit, className }: { insights: Insight
         const body = (
           <>
             <Icon className={cn("mt-0.5 size-4 shrink-0", iconColor)} />
-            <span className="min-w-0 flex-1 text-sm">
+            <span className="min-w-0 flex-1 text-sm break-words">
               <span className="block font-medium">{item.title}</span>
               <span className="text-muted-foreground">{item.text}</span>
             </span>

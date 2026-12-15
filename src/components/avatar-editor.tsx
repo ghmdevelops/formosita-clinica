@@ -3,26 +3,112 @@
 import { Camera, ImagePlus, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { useSession } from "@/components/auth-provider";
 import { Spinner } from "@/components/shared";
-import { PresetFace, UserAvatar } from "@/components/user-avatar";
+import { AvatarFace, PresetFace } from "@/components/user-avatar";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { useValue } from "@/hooks/use-realtime";
-import { setMemberAvatar, setMemberPhoto } from "@/lib/actions";
-import { AVATAR_PRESETS } from "@/lib/avatars";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { AVATAR_ICONS, AVATAR_SHAPES, AVATAR_TONES, avatarId, avatarLabel, parseAvatar, type AvatarSpec, type AvatarTone } from "@/lib/avatars";
 import { errorMessage } from "@/lib/firebase";
 import { toAvatarDataUrl } from "@/lib/image";
 import { cn } from "@/lib/utils";
 
 /**
- * Escolher o avatar: foto da galeria, foto na hora (camera do celular ou webcam) ou um desenho pronto.
- * A foto e recortada em quadrado e reduzida (poucos KB) antes de salvar.
+ * Escolha do desenho pronto: primeiro a cor (a mudanca vale na hora se ja ha um desenho escolhido), depois o desenho (icones de linha
+ * fina, formas simples ou as iniciais). Tudo em tons suaves, no estilo minimalista do sistema.
  */
-export function AvatarEditor({ open, onOpenChange, name, avatar }: { open: boolean; onOpenChange: (open: boolean) => void; name: string; avatar?: string }) {
-  const session = useSession();
-  const { uid, base } = session;
-  const photo = useValue<string>(open ? `${base}/memberPhotos/${uid}` : null).data;
+function PresetPicker({ name, avatar, photo, pending, onPick }: { name: string; avatar?: string; photo?: string | null; pending: boolean; onPick: (id: string, label: string) => void }) {
+  const current = photo ? undefined : parseAvatar(avatar);
+  const [tone, setTone] = useState<AvatarTone>(current?.tone ?? "sage");
+
+  const chooseTone = (next: AvatarTone) => {
+    setTone(next);
+    if (current) onPick(avatarId(current.name, next), avatarLabel(current.name));
+  };
+  const tile = (spec: AvatarSpec, label: string) => {
+    const selected = current?.kind === spec.kind && current.name === spec.name;
+    return (
+      <button
+        key={`${spec.kind}-${spec.name}`}
+        type="button"
+        disabled={pending}
+        title={label}
+        aria-label={`Avatar ${label}`}
+        aria-pressed={selected}
+        onClick={() => onPick(avatarId(spec.name, spec.tone), label)}
+        className={cn(
+          "aspect-square rounded-full ring-offset-2 ring-offset-background transition hover:scale-105 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-60",
+          selected && "ring-2 ring-primary",
+        )}
+      >
+        <PresetFace spec={spec} name={name} />
+      </button>
+    );
+  };
+
+  return (
+    <div className="grid gap-3">
+      <p className="text-sm font-medium">Ou escolha um desenho</p>
+      <div role="radiogroup" aria-label="Cor do desenho" className="flex flex-wrap gap-2">
+        {AVATAR_TONES.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            role="radio"
+            aria-checked={tone === item.id}
+            aria-label={item.label}
+            title={item.label}
+            disabled={pending}
+            onClick={() => chooseTone(item.id)}
+            className={cn(
+              "fm-av size-7 rounded-full ring-1 ring-foreground/15 ring-offset-2 ring-offset-background transition hover:scale-110 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+              `fm-av-${item.id}`,
+              tone === item.id && "ring-2 ring-primary",
+            )}
+          />
+        ))}
+      </div>
+      <Tabs defaultValue={current && current.kind !== "icon" ? "formas" : "icones"}>
+        <TabsList className="grid w-full grid-cols-2">
+          <TabsTrigger value="icones">Ícones</TabsTrigger>
+          <TabsTrigger value="formas">Formas e iniciais</TabsTrigger>
+        </TabsList>
+        <TabsContent value="icones">
+          <div className="grid grid-cols-6 gap-2.5 p-1">{AVATAR_ICONS.map((icon) => tile({ kind: "icon", name: icon.id, tone }, icon.label))}</div>
+        </TabsContent>
+        <TabsContent value="formas">
+          <div className="grid grid-cols-6 gap-2.5 p-1">
+            {tile({ kind: "initials", name: "iniciais", tone }, "Iniciais")}
+            {AVATAR_SHAPES.map((shape) => tile({ kind: "shape", name: shape.id, tone }, shape.label))}
+          </div>
+        </TabsContent>
+      </Tabs>
+    </div>
+  );
+}
+
+/**
+ * Escolher o avatar: foto da galeria, foto na hora (camera do celular ou webcam) ou um desenho pronto. Serve a equipe e aos
+ * clientes: quem chama entrega a foto atual e como salvar (`onPhoto`: JPEG em data URL ou `null` para remover; `onAvatar`: id do
+ * desenho ou `null`). A foto e recortada em quadrado e reduzida (poucos KB) antes de salvar.
+ */
+export function AvatarEditor({
+  open,
+  onOpenChange,
+  name,
+  avatar,
+  photo,
+  onPhoto,
+  onAvatar,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  name: string;
+  avatar?: string;
+  photo?: string | null;
+  onPhoto: (dataUrl: string | null) => Promise<void>;
+  onAvatar: (id: string | null) => Promise<void>;
+}) {
   const [pending, setPending] = useState(false);
   const [camera, setCamera] = useState(false);
   const gallery = useRef<HTMLInputElement>(null);
@@ -56,7 +142,10 @@ export function AvatarEditor({ open, onOpenChange, name, avatar }: { open: boole
 
   const saveFile = (file?: File) => {
     if (!file) return;
-    void run(async () => setMemberPhoto(session, uid, await toAvatarDataUrl(file)).then(() => setMemberAvatar(session, uid, null)), "Foto atualizada.");
+    void run(async () => {
+      await onPhoto(await toAvatarDataUrl(file));
+      await onAvatar(null);
+    }, "Foto atualizada.");
   };
 
   async function openCamera() {
@@ -83,8 +172,8 @@ export function AvatarEditor({ open, onOpenChange, name, avatar }: { open: boole
     void run(async () => {
       const dataUrl = await toAvatarDataUrl(element);
       stopCamera();
-      await setMemberPhoto(session, uid, dataUrl);
-      await setMemberAvatar(session, uid, null);
+      await onPhoto(dataUrl);
+      await onAvatar(null);
     }, "Foto atualizada.");
   }
 
@@ -117,7 +206,7 @@ export function AvatarEditor({ open, onOpenChange, name, avatar }: { open: boole
         ) : (
           <>
             <div className="flex flex-col items-center gap-3">
-              <UserAvatar uid={uid} name={name} avatar={avatar} photo={photo ?? null} className="size-28 text-2xl" />
+              <AvatarFace name={name} avatar={avatar} photo={photo} className="size-28 text-2xl" />
               <div className="flex flex-wrap justify-center gap-2">
                 <Button type="button" variant="outline" disabled={pending} onClick={openCamera}>
                   <Camera /> Tirar foto
@@ -130,36 +219,55 @@ export function AvatarEditor({ open, onOpenChange, name, avatar }: { open: boole
                     type="button"
                     variant="ghost"
                     disabled={pending}
-                    onClick={() => run(() => setMemberPhoto(session, uid, null).then(() => setMemberAvatar(session, uid, null)), "Voltamos para as iniciais.")}
+                    onClick={() =>
+                      run(async () => {
+                        await onPhoto(null);
+                        await onAvatar(null);
+                      }, "Voltamos para as iniciais.")
+                    }
                   >
                     <Trash2 /> Remover
                   </Button>
                 )}
               </div>
               {pending && <Spinner className="text-primary" />}
-              <input ref={gallery} type="file" accept="image/*" className="hidden" aria-label="Escolher foto da galeria" onChange={(event) => { saveFile(event.target.files?.[0]); event.target.value = ""; }} />
-              <input ref={phoneCamera} type="file" accept="image/*" capture="user" className="hidden" aria-label="Tirar foto com a câmera" onChange={(event) => { saveFile(event.target.files?.[0]); event.target.value = ""; }} />
+              <input
+                ref={gallery}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                aria-label="Escolher foto da galeria"
+                onChange={(event) => {
+                  saveFile(event.target.files?.[0]);
+                  event.target.value = "";
+                }}
+              />
+              <input
+                ref={phoneCamera}
+                type="file"
+                accept="image/*"
+                capture="user"
+                className="hidden"
+                aria-label="Tirar foto com a câmera"
+                onChange={(event) => {
+                  saveFile(event.target.files?.[0]);
+                  event.target.value = "";
+                }}
+              />
             </div>
 
-            <div className="grid gap-2">
-              <p className="text-sm font-medium">Ou escolha um desenho</p>
-              <div className="grid grid-cols-6 gap-2">
-                {AVATAR_PRESETS.map((preset) => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    disabled={pending}
-                    title={preset.label}
-                    aria-label={`Avatar ${preset.label}`}
-                    aria-pressed={!photo && avatar === preset.id}
-                    onClick={() => run(() => setMemberPhoto(session, uid, null).then(() => setMemberAvatar(session, uid, preset.id)), `Avatar “${preset.label}” escolhido.`)}
-                    className={cn("aspect-square rounded-full ring-offset-2 ring-offset-background transition hover:scale-105 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none", !photo && avatar === preset.id && "ring-2 ring-primary")}
-                  >
-                    <PresetFace preset={preset} />
-                  </button>
-                ))}
-              </div>
-            </div>
+            <PresetPicker
+              name={name}
+              avatar={avatar}
+              photo={photo}
+              pending={pending}
+              onPick={(id, label) =>
+                run(async () => {
+                  if (photo) await onPhoto(null);
+                  await onAvatar(id);
+                }, `Avatar “${label}” escolhido.`)
+              }
+            />
           </>
         )}
       </DialogContent>

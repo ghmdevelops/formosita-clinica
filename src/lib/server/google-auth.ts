@@ -1,7 +1,7 @@
 /**
  * Acesso de ADMINISTRADOR do Firebase pelo servidor, com uma conta de servico do Google (sem o Admin SDK).
- * So e usado para o que as regras do banco nao permitem a ninguem: apagar o login (Authentication) e o perfil
- * `users/{uid}` de um cliente na exclusao LGPD.
+ * Usado para o que as regras do banco nao permitem a ninguem (apagar o login e o perfil `users/{uid}` de um cliente na exclusao LGPD) e
+ * para as rotinas do servidor sem usuario logado (resumo mensal do dono por e-mail).
  *
  * Configure FIREBASE_SERVICE_ACCOUNT com o JSON da conta de servico (console do Firebase -> Configuracoes do projeto ->
  * Contas de servico -> Gerar nova chave privada), inteiro ou em base64. NUNCA coloque esse valor no codigo ou em variaveis NEXT_PUBLIC_.
@@ -68,10 +68,23 @@ export async function deleteAuthUser(account: ServiceAccount, accessToken: strin
   }
 }
 
-/** Le ou apaga um caminho do banco como administrador (ignora as regras). */
-export async function adminDb<T>(accessToken: string, path: string, method: "GET" | "DELETE" = "GET"): Promise<T | null> {
+/** Le ou apaga um caminho do banco como administrador (ignora as regras). `query` aceita orderBy/startAt/endAt/shallow (valores ja em JSON). */
+export async function adminDb<T>(accessToken: string, path: string, method: "GET" | "DELETE" = "GET", query: Record<string, string> = {}): Promise<T | null> {
   const base = (process.env.NEXT_PUBLIC_FIREBASE_DATABASE_URL ?? "").replace(/\/$/, "");
-  const response = await fetch(`${base}/${path}.json?access_token=${encodeURIComponent(accessToken)}`, { method, cache: "no-store" });
+  const params = new URLSearchParams({ access_token: accessToken, ...query });
+  const response = await fetch(`${base}/${path}.json?${params}`, { method, cache: "no-store" });
   if (!response.ok) throw new Error(`Realtime Database ${response.status} em ${path}`);
   return method === "GET" ? ((await response.json()) as T | null) : null;
+}
+
+/** Grava varios campos de um caminho como administrador (PATCH; ignora as regras). */
+export async function adminPatch(accessToken: string, path: string, data: Record<string, unknown>): Promise<void> {
+  const base = (process.env.NEXT_PUBLIC_FIREBASE_DATABASE_URL ?? "").replace(/\/$/, "");
+  const response = await fetch(`${base}/${path}.json?access_token=${encodeURIComponent(accessToken)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+    cache: "no-store",
+  });
+  if (!response.ok) throw new Error(`Realtime Database ${response.status} ao gravar em ${path}`);
 }

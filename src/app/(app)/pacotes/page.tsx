@@ -4,8 +4,10 @@ import { Package2, Pencil, Plus, Ticket } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { useSession } from "@/components/auth-provider";
+import { ChoiceOrText } from "@/components/choice-or-text";
 import { CardInstallments } from "@/components/payments/card-installments";
 import { ReceiptPicker } from "@/components/payments/receipt-picker";
+import { SearchSelect } from "@/components/search-select";
 import { ConfirmDialog, EmptyState, Field, LoadingBlock, MoneyInput, PageHeader, SubmitButton } from "@/components/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -20,8 +22,16 @@ import { useList } from "@/hooks/use-realtime";
 import { removeItem, saveItem, sellPackage } from "@/lib/actions";
 import { errorMessage } from "@/lib/firebase";
 import { installmentsError, type Installments } from "@/lib/finance";
-import { formatDate, formatMoney } from "@/lib/format";
+import { formatDate, formatMoney, formatPhone } from "@/lib/format";
 import { PAYMENT_LABEL, type ClientPackage, type PaymentMethod, type ServicePackage, type WithId } from "@/lib/types";
+
+const SESSION_CHOICES = [3, 5, 6, 8, 10, 12];
+const DISCOUNT_CHOICES = [0, 5, 10, 15, 20];
+const VALIDITY_OPTIONS = [
+  { value: "90", label: "3 meses (90 dias)" },
+  { value: "180", label: "6 meses (180 dias)" },
+  { value: "365", label: "1 ano (365 dias)" },
+];
 
 function PackageForm({ item, onDone }: { item: WithId<ServicePackage> | null; onDone: () => void }) {
   const { base } = useSession();
@@ -34,15 +44,39 @@ function PackageForm({ item, onDone }: { item: WithId<ServicePackage> | null; on
     validityDays: String(item?.validityDays ?? 180),
     active: item?.active ?? true,
   });
+  // Pacote novo: o nome acompanha o procedimento e as sessoes ate a pessoa escrever o proprio.
+  const [autoName, setAutoName] = useState(!item);
+  // Desconto escolhido nos botoes (null = valor digitado a mao). O valor e refeito quando mudam o procedimento ou as sessoes.
+  const [discount, setDiscount] = useState<number | null>(item ? null : 0);
+  // Muda quando o valor e calculado pelo sistema, para o campo mostrar o novo valor.
+  const [priceKey, setPriceKey] = useState(0);
   const [pending, setPending] = useState(false);
-  const set = (patch: Partial<typeof form>) => setForm((prev) => ({ ...prev, ...patch }));
+
+  const procedure = procedures.find((entry) => entry.id === form.procedureId);
+  const sessions = Math.round(Number(form.sessions)) || 0;
+  const full = procedure ? procedure.price * sessions : 0;
+  const perSession = sessions > 0 ? Math.round(form.price / sessions) : 0;
+  const saving = full - form.price;
+
+  /** Aplica a mudanca e, se o valor segue um desconto dos botoes, refaz o valor e o nome sugerido. */
+  function change(patch: Partial<typeof form>, nextDiscount: number | null = discount) {
+    const next = { ...form, ...patch };
+    const chosen = procedures.find((entry) => entry.id === next.procedureId);
+    const count = Math.round(Number(next.sessions)) || 0;
+    if (chosen && count > 0 && nextDiscount !== null && !("price" in patch)) {
+      next.price = Math.round((chosen.price * count * (100 - nextDiscount)) / 100);
+      setPriceKey((key) => key + 1);
+    }
+    if (autoName && chosen && count > 0 && !("name" in patch)) next.name = `${chosen.name} (${count} sessões)`;
+    setDiscount(nextDiscount);
+    setForm(next);
+  }
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    const procedure = procedures.find((entry) => entry.id === form.procedureId);
-    const sessions = Math.round(Number(form.sessions));
     if (!procedure) return void toast.error("Escolha o procedimento do pacote.");
-    if (!(sessions >= 2)) return void toast.error("O pacote precisa ter pelo menos 2 sessões.");
+    if (!(sessions >= 2 && sessions <= 200)) return void toast.error("O pacote precisa ter de 2 a 200 sessões.");
+    if (form.name.trim().length < 2) return void toast.error("Dê um nome ao pacote.");
     setPending(true);
     try {
       const data: ServicePackage = {
@@ -64,30 +98,94 @@ function PackageForm({ item, onDone }: { item: WithId<ServicePackage> | null; on
   }
 
   return (
-    <form onSubmit={submit} className="grid gap-4">
-      <Field label="Nome do pacote">{(id) => <Input id={id} required placeholder="Ex.: Limpeza de pele (5 sessões)" value={form.name} onChange={(e) => set({ name: e.target.value })} />}</Field>
-      <Field label="Procedimento">
+    <form onSubmit={submit} className="grid gap-5">
+      <Field label="Procedimento" hint="As sessões do pacote são deste procedimento.">
         {(id) => (
-          <Select value={form.procedureId} onValueChange={(procedureId) => set({ procedureId })}>
+          <Select value={form.procedureId} onValueChange={(procedureId) => change({ procedureId })}>
             <SelectTrigger id={id} className="w-full">
-              <SelectValue placeholder="Escolha" />
+              <SelectValue placeholder="Escolha o procedimento" />
             </SelectTrigger>
-            <SelectContent>
-              {procedures.filter((procedure) => procedure.active).map((procedure) => (
-                <SelectItem key={procedure.id} value={procedure.id}>
-                  {procedure.name}
+            <SelectContent className="max-w-[calc(100vw-2rem)]">
+              {procedures.filter((entry) => entry.active || entry.id === form.procedureId).map((entry) => (
+                <SelectItem key={entry.id} value={entry.id}>
+                  {entry.name} · {formatMoney(entry.price)}
                 </SelectItem>
               ))}
             </SelectContent>
           </Select>
         )}
       </Field>
-      <div className="grid grid-cols-3 gap-4">
-        <Field label="Sessões">{(id) => <Input id={id} inputMode="numeric" value={form.sessions} onChange={(e) => set({ sessions: e.target.value })} />}</Field>
-        <Field label="Valor do pacote">{(id) => <MoneyInput id={id} value={form.price} onChange={(price) => set({ price })} />}</Field>
-        <Field label="Validade (dias)">{(id) => <Input id={id} inputMode="numeric" value={form.validityDays} onChange={(e) => set({ validityDays: e.target.value })} />}</Field>
+
+      <Field label="Quantas sessões">
+        {(id) => (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {SESSION_CHOICES.map((count) => (
+              <Button key={count} type="button" size="sm" variant={sessions === count ? "default" : "outline"} aria-pressed={sessions === count} onClick={() => change({ sessions: String(count) })}>
+                {count}
+              </Button>
+            ))}
+            <Input id={id} inputMode="numeric" className="w-20" aria-label="Outra quantidade de sessões" value={form.sessions} onChange={(e) => change({ sessions: e.target.value })} />
+          </div>
+        )}
+      </Field>
+
+      <fieldset className="grid gap-3 rounded-xl border p-3.5">
+        <legend className="px-1.5 text-sm font-medium">Valor</legend>
+        {procedure && sessions > 0 && (
+          <p className="text-sm text-muted-foreground">
+            Avulso: {sessions} × {formatMoney(procedure.price)} = <strong className="text-foreground">{formatMoney(full)}</strong>
+          </p>
+        )}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-sm">Desconto:</span>
+          {DISCOUNT_CHOICES.map((pct) => (
+            <Button key={pct} type="button" size="sm" variant={discount === pct ? "default" : "outline"} aria-pressed={discount === pct} disabled={full === 0} onClick={() => change({}, pct)}>
+              {pct === 0 ? "sem desconto" : `${pct}%`}
+            </Button>
+          ))}
+        </div>
+        <Field label="Valor do pacote" hint="Você também pode digitar o valor que quiser.">
+          {(id) => <MoneyInput key={priceKey} id={id} value={form.price} onChange={(price) => change({ price }, null)} />}
+        </Field>
+        {form.price > 0 && sessions > 0 && (
+          <p className="rounded-lg bg-muted/60 px-3 py-2 text-xs">
+            Sai por <strong>{formatMoney(perSession)}</strong> por sessão.
+            {full > 0 && saving > 0 && ` O cliente economiza ${formatMoney(saving)} (${Math.round((saving / full) * 100)}%) em relação ao avulso.`}
+            {full > 0 && saving < 0 && " Atenção: está mais caro do que pagar as sessões avulsas."}
+          </p>
+        )}
+      </fieldset>
+
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Validade" hint="Prazo para usar as sessões, contado da venda.">
+          {(id) => (
+            <ChoiceOrText id={id} value={form.validityDays} onChange={(validityDays) => change({ validityDays: validityDays.replace(/\D/g, "") })} options={VALIDITY_OPTIONS} otherLabel="Outro prazo (digitar os dias)" inputPlaceholder="Dias" maxLength={4} />
+          )}
+        </Field>
+        <Field label="Nome do pacote" hint="Aparece na venda e no recibo.">
+          {(id) => (
+            <Input
+              id={id}
+              required
+              placeholder="Ex.: Limpeza de pele (5 sessões)"
+              value={form.name}
+              onChange={(e) => {
+                setAutoName(false);
+                change({ name: e.target.value });
+              }}
+            />
+          )}
+        </Field>
       </div>
-      <Field label="À venda">{(id) => <Switch id={id} checked={form.active} onCheckedChange={(active) => set({ active })} />}</Field>
+
+      <label className="flex items-center justify-between gap-3 rounded-xl border p-3.5 text-sm">
+        <span>
+          <strong>À venda</strong>
+          <span className="block text-xs text-muted-foreground">Desligado, o pacote some da venda. Os que já foram vendidos continuam valendo.</span>
+        </span>
+        <Switch checked={form.active} onCheckedChange={(active) => change({ active })} />
+      </label>
+
       <DialogFooter>
         {item && (
           <ConfirmDialog
@@ -103,12 +201,14 @@ function PackageForm({ item, onDone }: { item: WithId<ServicePackage> | null; on
             onConfirm={() => removeItem(`${base}/packages/${item.id}`, item.name).then(onDone, (error) => toast.error(errorMessage(error)))}
           />
         )}
+        <Button type="button" variant="outline" onClick={onDone}>
+          Cancelar
+        </Button>
         <SubmitButton pending={pending}>Salvar pacote</SubmitButton>
       </DialogFooter>
     </form>
   );
 }
-
 function SellForm({ onDone }: { onDone: () => void }) {
   const session = useSession();
   const { clients } = useClients();
@@ -146,18 +246,15 @@ function SellForm({ onDone }: { onDone: () => void }) {
     <form onSubmit={submit} className="grid gap-4">
       <Field label="Cliente">
         {(id) => (
-          <Select value={clientId} onValueChange={setClientId}>
-            <SelectTrigger id={id} className="w-full">
-              <SelectValue placeholder="Escolha" />
-            </SelectTrigger>
-            <SelectContent>
-              {clients.map((entry) => (
-                <SelectItem key={entry.id} value={entry.id}>
-                  {entry.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <SearchSelect
+            id={id}
+            value={clientId}
+            onChange={setClientId}
+            options={clients.map((entry) => ({ value: entry.id, label: entry.name, hint: formatPhone(entry.phone) }))}
+            placeholder="Escolha o cliente"
+            searchPlaceholder="Buscar por nome ou telefone"
+            emptyText="Nenhum cliente encontrado."
+          />
         )}
       </Field>
       <Field label="Pacote">
@@ -172,7 +269,7 @@ function SellForm({ onDone }: { onDone: () => void }) {
             <SelectTrigger id={id} className="w-full">
               <SelectValue placeholder="Escolha" />
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent className="max-w-[calc(100vw-2rem)]">
               {packages.data.filter((entry) => entry.active).map((entry) => (
                 <SelectItem key={entry.id} value={entry.id}>
                   {entry.name} · {entry.sessions} sessões · {formatMoney(entry.price)}
@@ -182,8 +279,13 @@ function SellForm({ onDone }: { onDone: () => void }) {
           </Select>
         )}
       </Field>
+      {pkg && (
+        <p className="rounded-lg bg-muted/60 px-3 py-2 text-sm">
+          <strong>{pkg.sessions} sessões</strong> de {pkg.procedureName} · {formatMoney(Math.round(pkg.price / pkg.sessions))} por sessão · vale por {pkg.validityDays} dias a partir de hoje.
+        </p>
+      )}
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Valor recebido">{(id) => <MoneyInput id={id} value={price} onChange={setPrice} />}</Field>
+        <Field label="Valor recebido">{(id) => <MoneyInput key={packageId} id={id} value={price} onChange={setPrice} />}</Field>
         <Field label="Forma de pagamento">
           {(id) => (
             <Select
@@ -256,7 +358,7 @@ export default function PackagesPage() {
               const expired = item.expiresAt < now;
               return (
                 <div key={item.id} className="flex flex-wrap items-center gap-2 rounded-lg border bg-card px-3 py-2 text-sm">
-                  <span className="min-w-0 flex-1">
+                  <span className="min-w-40 flex-1 break-words sm:min-w-0">
                     <strong>{item.clientName}</strong> · {item.packageName}
                     <span className="block text-xs text-muted-foreground">Válido até {formatDate(new Date(item.expiresAt).toISOString().slice(0, 10))}</span>
                   </span>
@@ -277,7 +379,7 @@ export default function PackagesPage() {
             templates.data.map((item) => (
               <Card key={item.id}>
                 <CardHeader>
-                  <CardTitle className="flex items-center gap-2">
+                  <CardTitle className="flex items-center gap-2 [overflow-wrap:anywhere]">
                     {item.name} {!item.active && <Badge variant="secondary">Pausado</Badge>}
                   </CardTitle>
                   <CardDescription>
@@ -299,7 +401,7 @@ export default function PackagesPage() {
       </Tabs>
 
       <Dialog open={editing !== null} onOpenChange={(open) => !open && setEditing(null)}>
-        <DialogContent className="sm:max-w-lg">
+        <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>{editing === "new" ? "Novo pacote" : "Editar pacote"}</DialogTitle>
             <DialogDescription>Defina o procedimento, quantas sessões, o valor e por quanto tempo vale.</DialogDescription>

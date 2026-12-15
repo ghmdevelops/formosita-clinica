@@ -30,8 +30,12 @@ function ClientsContent() {
   const [sendingIntake, setSendingIntake] = useState(false);
 
   const term = search.trim().toLowerCase();
+  const digitsTerm = term.replace(/\D/g, "");
   const filtered = clients.filter(
-    (client) => client.name.toLowerCase().includes(term) || client.phone.replace(/\D/g, "").includes(term || "~"),
+    (client) =>
+      client.name.toLowerCase().includes(term) ||
+      client.phone.replace(/\D/g, "").includes(term || "~") ||
+      (digitsTerm.length >= 4 && !!client.cpf && client.cpf.includes(digitsTerm)),
   );
 
   function exportCsv() {
@@ -75,7 +79,7 @@ function ClientsContent() {
         <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
         <Input
           type="search"
-          placeholder="Buscar por nome ou telefone"
+          placeholder="Buscar por nome, telefone ou CPF"
           className="h-9 pl-8"
           value={search}
           onChange={(event) => setSearch(event.target.value)}
@@ -109,7 +113,7 @@ function ClientsContent() {
             <TableBody>
               {filtered.map((client) => (
                 <TableRow key={client.id} className="cursor-pointer" onClick={() => setEditing(client)}>
-                  <TableCell className="font-medium">
+                  <TableCell className="font-medium whitespace-normal [overflow-wrap:anywhere] lg:whitespace-nowrap">
                     {client.name}
                     {client.uid && (
                       <Badge variant="secondary" className="ml-2" title="Tem conta no portal do cliente">
@@ -121,7 +125,7 @@ function ClientsContent() {
                   <TableCell className="hidden tabular-nums whitespace-nowrap text-muted-foreground sm:table-cell">
                     {client.birthDate ? formatDate(client.birthDate) : "—"}
                   </TableCell>
-                  <TableCell className="hidden text-muted-foreground md:table-cell">{client.email || "—"}</TableCell>
+                  <TableCell className="hidden whitespace-normal text-muted-foreground [overflow-wrap:anywhere] md:table-cell lg:whitespace-nowrap">{client.email || "—"}</TableCell>
                   <TableCell>
                     <Button variant="ghost" size="icon-lg" asChild onClick={(event) => event.stopPropagation()}>
                       <a
@@ -149,10 +153,10 @@ function ClientsContent() {
           setDismissed(true);
         }}
       >
-        <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-lg">
+        <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
-            <DialogTitle>{editing === "new" ? "Novo cliente" : "Editar cliente"}</DialogTitle>
-            <DialogDescription>Dados de contato e observações do atendimento.</DialogDescription>
+            <DialogTitle>{editing === "new" ? "Novo cliente" : "Ficha do cliente"}</DialogTitle>
+            <DialogDescription>Dados, endereço, contatos (emergência e responsável legal) e, para quem tem acesso, a saúde. Também o histórico, os termos assinados e os retornos.</DialogDescription>
           </DialogHeader>
           {editing && (
             <ClientForm

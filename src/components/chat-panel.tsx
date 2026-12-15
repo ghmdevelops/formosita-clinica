@@ -24,6 +24,7 @@ export function ChatPanel({
   author,
   clientName,
   className,
+  initialText = "",
 }: {
   base: string;
   threadUid: string;
@@ -31,10 +32,12 @@ export function ChatPanel({
   author: { uid: string; name: string };
   clientName: string;
   className?: string;
+  /** Mensagem ja digitada no campo (ex.: "Tenho uma duvida sobre o meu atendimento..."): a pessoa so completa e envia. */
+  initialText?: string;
 }) {
   const { data, loading } = useList<ChatMessage>(`${base}/chatMessages/${threadUid}`, { limitToLast: 100 });
   const thread = useValue<ChatThread>(`${base}/chats/${threadUid}`);
-  const [text, setText] = useState("");
+  const [text, setText] = useState(initialText);
   const [sending, setSending] = useState(false);
   const bottom = useRef<HTMLDivElement>(null);
 
@@ -103,6 +106,7 @@ export function ChatPanel({
           maxLength={1000}
           className="h-10"
           aria-label="Mensagem"
+          autoFocus={initialText !== ""}
         />
         <Button type="submit" size="icon-lg" className="size-10" disabled={sending || !text.trim()} aria-label="Enviar">
           {sending ? <Spinner /> : <Send />}

@@ -3,6 +3,7 @@
 import { CalendarDays, CornerDownLeft, Search, Sparkles, Users, type LucideIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
+import { useSession } from "@/components/auth-provider";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { useAppointmentsBetween, useClients, useProcedures } from "@/hooks/use-clinic";
 import { catalogKey } from "@/lib/catalog";
@@ -28,6 +29,10 @@ interface Result {
 const LIMITS: Record<string, number> = { Telas: 6, Clientes: 6, Atendimentos: 6, Procedimentos: 5 };
 
 function PaletteBody({ screens, onPick }: { screens: PaletteScreen[]; onPick: (href: string) => void }) {
+  const { can } = useSession();
+  // So entra na busca o que a pessoa pode abrir (permissoes por funcao).
+  const seesClients = can("clientes");
+  const seesProcedures = can("procedimentos");
   const { clients } = useClients();
   const { procedures } = useProcedures();
   const [range] = useState(() => {
@@ -45,7 +50,7 @@ function PaletteBody({ screens, onPick }: { screens: PaletteScreen[]; onPick: (h
       ...screens.map((item) => ({ key: `t-${item.href}`, group: "Telas", title: item.label, icon: item.icon, href: item.href, text: item.label })),
       ...(needle
         ? [
-            ...clients.map((client) => ({
+            ...(seesClients ? clients : []).map((client) => ({
               key: `c-${client.id}`,
               group: "Clientes",
               title: client.name,
@@ -65,7 +70,7 @@ function PaletteBody({ screens, onPick }: { screens: PaletteScreen[]; onPick: (h
                 href: `/agenda?data=${item.date}&abrir=${item.id}`,
                 text: `${item.clientName} ${item.procedureName} ${item.professionalName}`,
               })),
-            ...procedures.map((item) => ({
+            ...(seesProcedures ? procedures : []).map((item) => ({
               key: `p-${item.id}`,
               group: "Procedimentos",
               title: item.name,
@@ -85,7 +90,7 @@ function PaletteBody({ screens, onPick }: { screens: PaletteScreen[]; onPick: (h
       seen[item.group] = (seen[item.group] ?? 0) + 1;
       return seen[item.group] <= (LIMITS[item.group] ?? 5);
     });
-  }, [query, screens, clients, procedures, appointments.data]);
+  }, [query, screens, clients, procedures, appointments.data, seesClients, seesProcedures]);
 
   const groups = [...new Set(results.map((item) => item.group))];
   const index = Math.min(active, Math.max(results.length - 1, 0));
@@ -113,14 +118,14 @@ function PaletteBody({ screens, onPick }: { screens: PaletteScreen[]; onPick: (h
               onPick(results[index].href);
             }
           }}
-          placeholder="Buscar cliente, atendimento, procedimento ou tela"
+          placeholder={seesClients ? "Buscar cliente, atendimento, procedimento ou tela" : "Buscar atendimento ou tela"}
           aria-label="Busca geral"
-          className="h-12 w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+          className="h-12 w-full min-w-0 bg-transparent text-sm text-ellipsis outline-none placeholder:text-muted-foreground"
         />
         <kbd className="hidden rounded border px-1.5 py-0.5 text-[11px] text-muted-foreground sm:block">Esc</kbd>
       </div>
       <div className="overflow-y-auto p-1.5" role="listbox" aria-label="Resultados">
-        {results.length === 0 && <p className="px-3 py-8 text-center text-sm text-muted-foreground">Nada encontrado para “{query}”.</p>}
+        {results.length === 0 && <p className="px-3 py-8 text-center text-sm break-words text-muted-foreground">Nada encontrado para “{query}”.</p>}
         {groups.map((group) => (
           <div key={group} className="mb-1">
             <p className="px-2.5 pt-2 pb-1 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{group}</p>
@@ -146,7 +151,11 @@ function PaletteBody({ screens, onPick }: { screens: PaletteScreen[]; onPick: (h
             )}
           </div>
         ))}
-        {!query && <p className="px-3 py-2 text-xs text-muted-foreground">Digite para achar clientes (nome ou telefone), atendimentos de 7 dias atrás a 45 dias à frente e procedimentos.</p>}
+        {!query && (
+          <p className="px-3 py-2 text-xs text-muted-foreground">
+            {seesClients ? "Digite para achar clientes (nome ou telefone), atendimentos de 7 dias atrás a 45 dias à frente e procedimentos." : "Digite para achar atendimentos de 7 dias atrás a 45 dias à frente."}
+          </p>
+        )}
       </div>
     </div>
   );

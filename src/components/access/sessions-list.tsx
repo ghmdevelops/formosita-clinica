@@ -41,8 +41,8 @@ export function SessionsList({
         return (
           <li key={`${row.uid}-${row.sid}`} className={cn("flex flex-wrap items-center gap-3 rounded-xl border bg-card px-3 py-2.5", state === "encerrada" && "opacity-70")}>
             <Icon className="size-5 shrink-0 text-muted-foreground" />
-            <div className="min-w-0 flex-1 text-sm">
-              <p className="flex flex-wrap items-center gap-2 font-medium">
+            <div className="min-w-0 grow basis-48 text-sm">
+              <p className="flex flex-wrap items-center gap-2 font-medium wrap-anywhere">
                 {row.person && <span>{row.person}</span>}
                 <span className={cn(row.person && "font-normal text-muted-foreground")}>{row.record.device}</span>
                 {current && <Badge>Este aparelho</Badge>}
@@ -50,7 +50,7 @@ export function SessionsList({
                   {state === "ativa" ? "Conectado" : state === "inativa" ? "Sem uso" : "Encerrado"}
                 </Badge>
               </p>
-              <p className="flex flex-wrap items-center gap-x-3 text-xs text-muted-foreground">
+              <p className="flex flex-wrap items-center gap-x-3 text-xs wrap-anywhere text-muted-foreground">
                 <span className="flex items-center gap-1">
                   <MapPin className="size-3" /> {row.record.location || "lugar desconhecido"}
                   {row.record.ip ? ` · IP ${row.record.ip}` : ""}
@@ -61,7 +61,7 @@ export function SessionsList({
               </p>
             </div>
             {state !== "encerrada" && (
-              <Button size="sm" variant={current ? "outline" : "destructive"} onClick={() => onRevoke([row])}>
+              <Button size="sm" variant={current ? "outline" : "destructive"} className="ml-auto" onClick={() => onRevoke([row])}>
                 <LogOut /> {current ? "Sair deste aparelho" : "Encerrar"}
               </Button>
             )}

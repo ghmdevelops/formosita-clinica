@@ -256,8 +256,8 @@ td:first-child{font-weight:600;white-space:nowrap}
   <div class="grid g2">
     <div class="card"><h3>Agenda por profissional</h3><p>Grade do dia com confirmar, concluir, cancelar e falta. Conflito de horário é bloqueado na gravação.</p></div>
     <div class="card"><h3>Lista do dia</h3><p>No Início e na Agenda: para cada atendimento, <b>Veio</b> (abre a conclusão), <b>Faltou</b> (libera o horário, sem baixa de estoque) ou <b>Reagendar</b> (novo dia e horário livre, cliente e sinal mantidos).</p></div>
-    <div class="card"><h3>Lembrete com confirmação</h3><p>SMS 24h antes com link. A resposta do cliente é aplicada na agenda sozinha: confirmou, cancelou (horário liberado) ou pediu remarcar (equipe é avisada).</p></div>
-    <div class="card"><h3>SMS do dia para a equipe</h3><p>Cada profissional recebe a própria agenda; avisos do dia podem ir por SMS a todos. Automático por agendador ou em 1 clique.</p></div>
+    <div class="card"><h3>Lembrete com confirmação</h3><p>SMS no dia anterior com link, enviado em 1 toque pelo app de mensagens do celular. A resposta do cliente é aplicada na agenda sozinha: confirmou, cancelou (horário liberado) ou pediu remarcar (equipe é avisada).</p></div>
+    <div class="card"><h3>SMS do dia para a equipe</h3><p>Cada profissional recebe a própria agenda; avisos do dia podem ir por SMS a todos. Sai do celular de quem envia, com o texto pronto, em 1 toque por pessoa.</p></div>
     <div class="card"><h3>Chat de agendamento interno</h3><p>Assistente guiado que mostra os horários reservados do dia e os disponíveis para marcar rápido.</p></div>
     <div class="card"><h3>Pacotes e sessões</h3><p>Ao agendar, se o cliente tem pacote do procedimento, basta usar uma sessão: o pagamento já foi feito na venda.</p></div>
   </div>
@@ -309,14 +309,14 @@ td:first-child{font-weight:600;white-space:nowrap}
     <div class="grid" style="flex:1.2">
       <div class="card"><h3>1. Detecta sozinho</h3><p>Todo atendimento concluído sem pagamento registrado vira pendência. Se o dia já passou, é "em atraso".</p></div>
       <div class="card"><h3>2. Avisa no sistema</h3><p>Item <b>Inadimplências</b> no menu lateral com contador, faixa vermelha no topo e a mensagem <b>"Falta o pagamento do dia 12/05 — verifique com a equipe"</b>.</p></div>
-      <div class="card"><h3>3. Avisa por SMS, automaticamente</h3><p>Uma vez por dia: administração, gerência, recepção e o profissional do atendimento recebem o aviso (pelo agendador diário e também quando um administrador abre o sistema).</p></div>
+      <div class="card"><h3>3. Avisa por SMS em 1 toque</h3><p>Administração, gerência, recepção e o profissional do atendimento recebem o aviso: o app de mensagens do seu celular abre com o texto pronto para cada um.</p></div>
       <div class="card"><h3>4. Resolve em poucos toques</h3><p>Avisar a equipe, cobrar o cliente por WhatsApp ou SMS com mensagem pronta e registrar o pagamento com recibo. Ao pagar, sai da lista e entra no caixa.</p></div>
     </div>
     <div class="mock" style="flex:1">
       <div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span> Menu lateral (ilustração)</div>
       <div class="side"><div>Início</div><div>Agenda</div><div>Pagamentos <span class="badge y">3</span></div><div class="on">Inadimplências <span class="badge">2</span></div><div>Financeiro</div></div>
       <div class="alert"><b>Falta o pagamento do dia 12/05</b><br>Maria S. · Limpeza de pele · R$ 150,00 · 3 dias de atraso<br><b>Verifique com a equipe.</b></div>
-      <p style="padding:0 .9vw 1.2vh;font-size:clamp(10px,.95vw,12.5px);color:var(--muted)">SMS automático exige o provedor de SMS configurado; sem ele, os alertas dentro do sistema continuam funcionando.</p>
+      <p style="padding:0 .9vw 1.2vh;font-size:clamp(10px,.95vw,12.5px);color:var(--muted)">O SMS sai do celular de quem usa o sistema (app de mensagens com o texto pronto); os alertas dentro do sistema funcionam normalmente.</p>
     </div>
   </div>
   <span class="foot">Formosita · Inadimplência</span>
@@ -418,10 +418,10 @@ td:first-child{font-weight:600;white-space:nowrap}
   <span class="kicker">Tecnologia</span>
   <h2>Moderno, rápido e feito para qualquer aparelho</h2>
   <div class="grid g2">
-    <div class="card"><h3>Base técnica</h3><ul><li>Next.js 16, React e TypeScript</li><li>Tailwind CSS 4 e componentes shadcn/ui</li><li>Firebase: login (e-mail e Google) e Realtime Database em tempo real</li><li>SMS por provedor (Twilio), opcional</li></ul></div>
+    <div class="card"><h3>Base técnica</h3><ul><li>Next.js 16, React e TypeScript</li><li>Tailwind CSS 4 e componentes shadcn/ui</li><li>Firebase: login (e-mail e Google) e Realtime Database em tempo real</li><li>SMS pelo app de mensagens do celular (sem provedor)</li></ul></div>
     <div class="card"><h3>PWA</h3><ul><li>Instala no celular, tablet e computador</li><li>Menu inferior no celular e lateral no computador</li><li>Tela offline e atalhos do aplicativo</li><li>Modo claro e escuro</li></ul></div>
     <div class="card"><h3>Desempenho e segurança</h3><ul><li>Cabeçalhos de segurança e cache de ícones</li><li>Fontes com troca rápida e pré-conexão com o login</li><li>Sessão que dura (ou só na aba, se o usuário preferir)</li></ul></div>
-    <div class="card"><h3>Publicação</h3><ul><li>Hospedagem recomendada: Vercel (build pronto)</li><li>Agendador diário para SMS e lembretes</li><li>Domínio próprio e domínio autorizado no Firebase</li></ul></div>
+    <div class="card"><h3>Publicação</h3><ul><li>Hospedagem recomendada: Vercel (build pronto)</li><li>Domínio próprio e domínio autorizado no Firebase</li></ul></div>
   </div>
   <span class="foot">Formosita · Tecnologia</span>
 </section>
@@ -446,7 +446,7 @@ td:first-child{font-weight:600;white-space:nowrap}
   <span class="kicker">Transparência</span>
   <h2>O que depende de configuração (para ninguém se surpreender)</h2>
   <div class="grid g2">
-    <div class="card"><h3>SMS automático</h3><p>Precisa do provedor de SMS configurado e do celular da equipe cadastrado. Sem ele, os botões abrem o aplicativo de mensagens com o texto pronto e os alertas dentro do sistema seguem funcionando.</p></div>
+    <div class="card"><h3>SMS pelo celular</h3><p>Os botões abrem o aplicativo de mensagens do celular de quem usa o sistema, com o número e o texto prontos; o último toque (enviar) é de quem está com o aparelho. Não há envio automático por provedor, e o celular da equipe precisa estar cadastrado para receber agenda e avisos.</p></div>
     <div class="card"><h3>WhatsApp</h3><p>Os botões abrem a conversa com a mensagem pronta (envio manual). Não é a integração oficial do WhatsApp Business.</p></div>
     <div class="card"><h3>Pix</h3><p>Gera QR Code e "copia e cola" com o valor; a confirmação do pagamento é feita pela equipe com o recibo, não automaticamente pelo banco.</p></div>
     <div class="card"><h3>Notificações com o app fechado</h3><p>Hoje o alerta funciona com o sistema aberto (sino e navegador). Notificação push com o app fechado é um próximo passo.</p></div>

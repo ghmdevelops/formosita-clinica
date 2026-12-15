@@ -72,8 +72,12 @@ function RegisterForm() {
       <form onSubmit={submit} className="mt-8 grid gap-5">
         <Tabs value={mode} onValueChange={(value) => setMode(value as Mode)}>
           <TabsList className="h-10 w-full">
-            <TabsTrigger value="clinica">Nova clínica</TabsTrigger>
-            <TabsTrigger value="convite">Tenho um convite</TabsTrigger>
+            <TabsTrigger value="clinica" className="text-[13px] sm:text-sm">
+              Nova clínica
+            </TabsTrigger>
+            <TabsTrigger value="convite" className="text-[13px] sm:text-sm">
+              Tenho um convite
+            </TabsTrigger>
           </TabsList>
         </Tabs>
         {error && (

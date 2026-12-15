@@ -123,8 +123,8 @@ function AccessLog() {
       <Card>
         <CardContent className="grid gap-3">
           <div className="flex flex-wrap items-end gap-3">
-            <Field label="De">{(id) => <Input id={id} type="date" max={today} className="w-40" value={from} onChange={(event) => setFrom(event.target.value)} />}</Field>
-            <Field label="Até">{(id) => <Input id={id} type="date" max={today} className="w-40" value={to} onChange={(event) => setTo(event.target.value)} />}</Field>
+            <Field label="De" className="w-full sm:w-auto">{(id) => <Input id={id} type="date" max={today} className="sm:w-40" value={from} onChange={(event) => setFrom(event.target.value)} />}</Field>
+            <Field label="Até" className="w-full sm:w-auto">{(id) => <Input id={id} type="date" max={today} className="sm:w-40" value={to} onChange={(event) => setTo(event.target.value)} />}</Field>
             <div className="flex flex-wrap gap-1.5 pb-0.5">
               {(
                 [
@@ -175,7 +175,7 @@ function AccessLog() {
           <div className="flex flex-wrap items-center gap-2">
             <Input className="max-w-xs" placeholder="Buscar no resultado" aria-label="Buscar no resultado" value={text} onChange={(event) => setText(event.target.value)} />
             <Select value={kind} onValueChange={setKind}>
-              <SelectTrigger className="w-44" aria-label="Filtrar por tipo">
+              <SelectTrigger className="w-full sm:w-44" aria-label="Filtrar por tipo">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -185,10 +185,10 @@ function AccessLog() {
               </SelectContent>
             </Select>
             <Select value={user} onValueChange={setUser}>
-              <SelectTrigger className="w-48" aria-label="Filtrar por pessoa">
+              <SelectTrigger className="w-full sm:w-48" aria-label="Filtrar por pessoa">
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent className="max-w-[calc(100vw-2rem)]">
                 <SelectItem value={ALL}>Todas as pessoas</SelectItem>
                 {people.map(([id, name]) => (
                   <SelectItem key={id} value={id}>
@@ -218,8 +218,8 @@ function AccessLog() {
                   {filtered.slice(0, shown).map((row) => (
                     <TableRow key={row.id}>
                       <TableCell className="text-xs whitespace-nowrap text-muted-foreground tabular-nums">{formatDateTime(row.at)}</TableCell>
-                      <TableCell className="font-medium">{row.userName}</TableCell>
-                      <TableCell>
+                      <TableCell className="font-medium whitespace-normal break-words">{row.userName}</TableCell>
+                      <TableCell className="whitespace-normal break-words">
                         <span className="flex flex-wrap items-center gap-1.5">
                           {row.kind === "login" ? <LogIn className="size-4 text-muted-foreground" /> : <UserSearch className="size-4 text-muted-foreground" />}
                           {what(row)}
@@ -227,7 +227,7 @@ function AccessLog() {
                         </span>
                         <span className="block text-xs text-muted-foreground md:hidden">{[row.device, row.location].filter(Boolean).join(" · ")}</span>
                       </TableCell>
-                      <TableCell className="hidden text-xs text-muted-foreground md:table-cell">{[row.device, row.location, row.ip ? `IP ${row.ip}` : ""].filter(Boolean).join(" · ") || "—"}</TableCell>
+                      <TableCell className="hidden text-xs whitespace-normal break-words text-muted-foreground md:table-cell">{[row.device, row.location, row.ip ? `IP ${row.ip}` : ""].filter(Boolean).join(" · ") || "—"}</TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
@@ -252,7 +252,7 @@ export default function AccessPage() {
     <ReleaseOnly>
       <PageHeader title="Acessos" description="Quem está conectado, de onde, e quem abriu a ficha de cada cliente." />
       <Tabs defaultValue="sessoes">
-        <TabsList>
+        <TabsList className="max-sm:h-auto! max-sm:flex-wrap max-sm:justify-start">
           <TabsTrigger value="sessoes">Aparelhos conectados</TabsTrigger>
           <TabsTrigger value="registro">Registro de acessos</TabsTrigger>
         </TabsList>

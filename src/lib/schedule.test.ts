@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addMinutes, availableStarts, gridTimes, lockKeys, mergeRanges, overlaps } from "./schedule.ts";
+import { addMinutes, availableStarts, availableStartsFine, gridTimes, lockKeys, mergeRanges, nearestStarts, overlaps } from "./schedule.ts";
 
 test("addMinutes atravessa a hora", () => {
   assert.equal(addMinutes("09:45", 30), "10:15");
@@ -66,4 +66,20 @@ test("mergeRanges une intervalos contiguos e ordena", () => {
     { start: "09:00", end: "10:30" },
     { start: "14:00", end: "15:00" },
   ]);
+});
+
+test("availableStartsFine oferece horarios de 15 em 15 minutos alem da grade, sem conflito e sem estourar o fechamento", () => {
+  const base = { open: "09:00", close: "12:00", durationMin: 60, busy: [{ start: "10:00", end: "10:30" }] };
+  assert.deepEqual(availableStarts({ ...base, slotMinutes: 30 }), ["09:00", "10:30", "11:00"], "a grade de 30 min");
+  assert.deepEqual(availableStartsFine(base), ["09:00", "10:30", "10:45", "11:00"], "de 15 em 15: 09:15 e 09:30 batem no atendimento das 10:00; 11:15 estoura as 12:00");
+  assert.deepEqual(availableStartsFine({ ...base, busy: [], notBefore: "10:20" }), ["10:30", "10:45", "11:00"], "nao antes de agora");
+  assert.ok(availableStartsFine({ ...base, open: "09:10" }).every((time) => Number(time.slice(3)) % 15 === 0), "abertura quebrada nao gera horario fora dos 15 minutos");
+  assert.deepEqual(availableStartsFine({ ...base, busy: [{ start: "09:00", end: "12:00" }] }), [], "dia lotado");
+});
+
+test("nearestStarts sugere os horarios livres mais proximos do digitado", () => {
+  const starts = ["09:00", "09:45", "10:30", "11:00", "11:15"];
+  assert.deepEqual(nearestStarts("10:10", starts, 2), ["09:45", "10:30"]);
+  assert.deepEqual(nearestStarts("08:00", starts, 1), ["09:00"]);
+  assert.deepEqual(nearestStarts("abc", starts), []);
 });

@@ -22,14 +22,16 @@ import { Calendar } from "@/components/ui/calendar";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { useAppointmentsBetween, useDayAppointments, useMembers, useTimeOff } from "@/hooks/use-clinic";
+import { useAppointmentsBetween, useClients, useDayAppointments, useMembers, useTimeOff } from "@/hooks/use-clinic";
 import { useClock } from "@/hooks/use-clock";
 import { useMediaQuery } from "@/hooks/use-media-query";
+import { useValue } from "@/hooks/use-realtime";
 import { rescheduleAppointment } from "@/lib/actions";
 import { timeOffRanges } from "@/lib/agenda-rules";
 import { errorMessage } from "@/lib/firebase";
 import { formatDateLong, toISODate, todayISO } from "@/lib/format";
 import { gridTimes, isBlocking, toMinutes } from "@/lib/schedule";
+import type { ClientReturn } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const ROW_HEIGHT = 44;
@@ -38,7 +40,7 @@ const ALL = "todos";
 type View = "grade" | "lista" | "semana" | "mes";
 const VIEW_LABEL: Record<View, string> = { grade: "Grade", lista: "Lista", semana: "Semana", mes: "Mês" };
 
-function AgendaView({ initialDate, openId }: { initialDate: string; openId: string | null }) {
+function AgendaView({ initialDate, openId, initialDraft }: { initialDate: string; openId: string | null; initialDraft?: AppointmentDraft | null }) {
   const session = useSession();
   const { clinic, canRelease, role, uid } = session;
   const { professionals, loading: loadingMembers } = useMembers();
@@ -53,7 +55,7 @@ function AgendaView({ initialDate, openId }: { initialDate: string; openId: stri
   // O profissional abre "Meu dia": a agenda ja filtrada por ele.
   const [filter, setFilter] = useState(role === "profissional" ? uid : ALL);
   const [calendarOpen, setCalendarOpen] = useState(false);
-  const [draft, setDraft] = useState<AppointmentDraft | null>(null);
+  const [draft, setDraft] = useState<AppointmentDraft | null>(initialDraft ?? null);
   const [selectedId, setSelectedId] = useState<string | null>(openId);
   const [viewChoice, setViewChoice] = useState<View | null>(null);
   // No celular a lista do dia e o padrao (a grade larga pede rolagem lateral).
@@ -172,10 +174,10 @@ function AgendaView({ initialDate, openId }: { initialDate: string; openId: stri
           ))}
         </div>
         <Select value={activeFilter} onValueChange={setFilter}>
-          <SelectTrigger className="h-9!" aria-label="Filtrar profissional">
+          <SelectTrigger className="h-9! max-w-full" aria-label="Filtrar profissional">
             <SelectValue />
           </SelectTrigger>
-          <SelectContent>
+          <SelectContent className="max-w-(--radix-select-content-available-width)">
             <SelectItem value={ALL}>Todos os profissionais</SelectItem>
             {professionals.map((member) => (
               <SelectItem key={member.id} value={member.id}>
@@ -361,8 +363,8 @@ function AgendaView({ initialDate, openId }: { initialDate: string; openId: stri
       <Dialog open={draft !== null} onOpenChange={(open) => !open && setDraft(null)}>
         <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle>Novo agendamento</DialogTitle>
-            <DialogDescription>Os horários ocupados do dia aparecem ao escolher o profissional.</DialogDescription>
+            <DialogTitle>{draft?.returnId ? "Agendar retorno" : "Novo agendamento"}</DialogTitle>
+            <DialogDescription>{draft?.returnId ? "Retorno do procedimento: sem cobrança. Escolha o dia e o horário." : "Os horários ocupados do dia aparecem ao escolher o profissional."}</DialogDescription>
           </DialogHeader>
           {draft && <AppointmentForm draft={draft} onDone={() => setDraft(null)} />}
         </DialogContent>
@@ -387,9 +389,26 @@ function AgendaFromUrl() {
   const param = params.get("data");
   const valid = param && /^\d{4}-\d{2}-\d{2}$/.test(param) ? param : null;
   const openId = params.get("abrir");
+  const returnId = params.get("retorno");
+  const { base } = useSession();
+  const { clients, loading: loadingClients } = useClients();
+  const ret = useValue<ClientReturn>(returnId ? `${base}/returns/${returnId}` : null);
   const [today] = useState(todayISO);
+  if (returnId && (ret.loading || loadingClients)) return <LoadingBlock />;
+  // Vindo de Retornos: abre o agendamento do retorno com cliente, procedimento e profissional ja escolhidos.
+  const draft: AppointmentDraft | null =
+    returnId && ret.data && ret.data.status === "pendente"
+      ? {
+          date: ret.data.dueDate >= today ? ret.data.dueDate : today,
+          procedureId: ret.data.procedureId,
+          professionalId: ret.data.professionalId,
+          client: { id: ret.data.clientId, name: ret.data.clientName, phone: clients.find((item) => item.id === ret.data?.clientId)?.phone },
+          notes: `Retorno de ${ret.data.procedureName} (feito em ${ret.data.originDate.split("-").reverse().join("/")})`,
+          returnId,
+        }
+      : null;
   // A chave recria a tela quando uma notificacao ou a busca geral aponta para outro dia/atendimento.
-  return <AgendaView key={`${valid ?? "hoje"}-${openId ?? ""}`} initialDate={valid ?? today} openId={openId} />;
+  return <AgendaView key={`${valid ?? "hoje"}-${openId ?? ""}-${returnId ?? ""}`} initialDate={draft?.date ?? valid ?? today} openId={openId} initialDraft={draft} />;
 }
 
 export default function AgendaPage() {

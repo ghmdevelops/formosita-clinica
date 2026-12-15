@@ -59,7 +59,7 @@ function TrashContent() {
         {old.length > 0 && (
           <ConfirmDialog
             trigger={
-              <Button variant="outline">
+              <Button variant="outline" className="h-auto min-h-8 max-w-full py-1 whitespace-normal">
                 <Trash2 /> Esvaziar itens com mais de {OLD_DAYS} dias ({old.length})
               </Button>
             }
@@ -95,12 +95,12 @@ function TrashContent() {
         <ul className="grid gap-2">
           {rows.map((item) => (
             <li key={item.id} className="flex flex-wrap items-center gap-3 rounded-xl border bg-card px-3 py-2.5">
-              <div className="min-w-0 flex-1">
+              <div className="min-w-0 basis-full grow sm:basis-0">
                 <p className="flex flex-wrap items-center gap-2 font-medium">
-                  <span className="truncate">{item.label || item.itemId}</span>
+                  <span className="min-w-0 break-words sm:truncate">{item.label || item.itemId}</span>
                   <Badge variant="secondary">{KIND[item.collection] ?? item.collection}</Badge>
                 </p>
-                <p className="text-xs text-muted-foreground">
+                <p className="text-xs break-words text-muted-foreground">
                   Excluído por {item.deletedByName ?? "—"} em {formatDateTime(item.deletedAt)}
                   {item.reason ? ` · motivo: ${item.reason}` : ""}
                 </p>

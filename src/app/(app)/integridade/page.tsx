@@ -63,6 +63,8 @@ function IntegrityContent() {
         audit: data.audit,
         quotes: data.quotes,
         members,
+        movements: data.movements,
+        costs: data.costs,
         clinic: { openTime: session.clinic.openTime, closeTime: session.clinic.closeTime, workDays: session.clinic.workDays },
       });
       setResult({ alerts, auditAvailable: data.auditAvailable, checked: formatDateTime(Date.now()) });
@@ -92,8 +94,8 @@ function IntegrityContent() {
 
       <Card>
         <CardContent className="flex flex-wrap items-end gap-3">
-          <Field label="De">{(id) => <Input id={id} type="date" max={today} className="w-40" value={from} onChange={(event) => setFrom(event.target.value)} />}</Field>
-          <Field label="Até">{(id) => <Input id={id} type="date" max={today} className="w-40" value={to} onChange={(event) => setTo(event.target.value)} />}</Field>
+          <Field label="De" className="w-full sm:w-auto">{(id) => <Input id={id} type="date" max={today} className="sm:w-40" value={from} onChange={(event) => setFrom(event.target.value)} />}</Field>
+          <Field label="Até" className="w-full sm:w-auto">{(id) => <Input id={id} type="date" max={today} className="sm:w-40" value={to} onChange={(event) => setTo(event.target.value)} />}</Field>
           <div className="flex flex-wrap gap-1.5 pb-0.5">
             {([7, 30, 90] as const).map((days) => (
               <Button
@@ -150,14 +152,14 @@ function IntegrityContent() {
             <ul className="grid gap-2">
               {visible.map((alert) => (
                 <li key={alert.id} className={cn("flex flex-wrap items-center gap-3 rounded-xl border px-3 py-2.5", SEVERITY[alert.severity].style, reviewed.includes(alert.id) && "opacity-60")}>
-                  <div className="min-w-0 flex-1">
+                  <div className="min-w-0 basis-full grow sm:basis-0">
                     <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
                       <Badge variant="outline" className="bg-background/60">
                         {SEVERITY[alert.severity].label}
                       </Badge>
                       {alert.title}
                     </p>
-                    <p className="text-xs text-muted-foreground">{alert.detail}</p>
+                    <p className="text-xs break-words text-muted-foreground">{alert.detail}</p>
                   </div>
                   {alert.href && (
                     <Button asChild size="sm" variant="outline">

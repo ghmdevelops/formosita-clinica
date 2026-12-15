@@ -6,20 +6,32 @@ import { GoogleAuthProvider, signInWithPopup } from "firebase/auth";
 import { endAt, equalTo, get, increment, limitToLast, orderByChild, orderByKey, push, query, ref, remove, serverTimestamp, set, startAt, update } from "firebase/database";
 import type { Session } from "@/components/auth-provider";
 import { CATALOG_PRODUCTS, CATALOG_PROCEDURES, catalogKey, planCatalogRemoval, type RemovalPlan } from "./catalog";
-import { amountDue, cardFee, commissionFor, installmentsError, type Installments } from "./finance";
+import { APPROVAL_LABEL, approvalNeeded } from "./approvals";
+import { amountDue, cardFee, commissionFor, installmentsError, summarize, type Installments } from "./finance";
 import { firebase } from "./firebase";
-import { formatMoney, toISODate } from "./format";
+import { formatMoney, formatPhone, monthLabel, monthRange, toISODate } from "./format";
+import { idleLabel, idleLimitMinutes } from "./idle";
+import { describeSecurityChange, ledgerDigest, maskKey, sha256Hex, type SecuritySettingsValues } from "./security";
+import { findSalaryBill, salaryChange, type SalaryInput } from "./payroll";
+import { describePermissionChange, normalizePermissions, type Permissions } from "./permissions";
+import { healthToRecord, type HealthValues } from "./client-record";
+import { formatQty } from "./units";
+import { chargeableValue, QTY_EPSILON, round3, type CountLine } from "./stock-control";
+import { consentDigest, deviceSummary, isValidCpf, cpfDigits } from "./consent";
+import { planReturnContact, type ReturnContactInput, type ReturnPlan } from "./returns";
 import { addMinutes, lockKeys, toMinutes } from "./schedule";
-import { samePhone, waitlistMessage } from "./sms";
-import { appOrigin, sendSms } from "./sms-client";
-import { waitlistBookingLink, waitlistMatches } from "./waitlist";
+import { digitsOnly, isValidPhone, samePhone } from "./sms";
+import { waitlistMatches } from "./waitlist";
 import { timeOffConflict, type Resource, type TimeOff } from "./agenda-rules";
-import { defaultAttends, hasFullAccess } from "./types";
+import { defaultAttends, hasFullAccess, PURCHASE_CATEGORIES } from "./types";
 import { billPaymentKey } from "./bills";
+import { bookedMessage, cancelledMessage, confirmedMessage, requestDeclinedMessage, rescheduledMessage } from "./client-messages";
 import type {
   AccessEntry,
   Account,
   Address,
+  Approval,
+  ApprovalType,
   Bill,
   BillPayment,
   Quote,
@@ -29,16 +41,24 @@ import type {
   AppNotification,
   Appointment,
   AppointmentStatus,
+  BookingRequest,
   BookingStatus,
   CashDay,
+  ClosedMonth,
   Client,
+  DiscountKind,
   ClientNotice,
   ClientPackage,
+  ClientReturn,
   Clinic,
   ConfirmLink,
+  Consent,
+  ConsentFiles,
+  ConsentSigner,
   IntakeLink,
   Invite,
   Member,
+  MovementCategory,
   MovementType,
   Notice,
   NoticeAudience,
@@ -52,9 +72,14 @@ import type {
   Product,
   PublicReview,
   Purchase,
+  PurchaseCategory,
   PurchaseItem,
+  Supplier,
+  SupplierPrice,
+  ReturnEventKind,
   ReviewLink,
   Role,
+  SalaryDiscount,
   ServicePackage,
   StockMovement,
   Transaction,
@@ -75,13 +100,33 @@ export const newKey = (path: string) => push(ref(db(), path)).key as string;
  * (`appointmentEvents/...`), tenta de novo sem eles: assim as regras antigas (ainda sem esse no) nao impedem agendar, concluir ou
  * receber; os registros so entram depois que as regras novas forem publicadas. Qualquer outro erro continua sendo erro.
  */
+/**
+ * Registros "extras" (linha do tempo, impressao digital do recibo, retornos e o ponteiro `lastMovement` do saldo do produto): se as regras
+ * antigas os recusarem, a operacao segue sem eles. (Com as regras novas publicadas nenhuma gravacao chega a este desvio.)
+ */
+const EXTRA_PATHS = ["appointmentEvents/", "receiptHashes/", "returns/", "supplierPrices/"];
+const isExtra = (key: string) => EXTRA_PATHS.some((prefix) => key.startsWith(prefix)) || /^products\/[^/]+\/lastMovement$/.test(key);
+
+function withoutExtras(updates: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(updates)) {
+    if (isExtra(key)) continue;
+    if (key.startsWith("receipts/") && value && typeof value === "object") {
+      const copy = { ...(value as Record<string, unknown>) };
+      delete copy.hash;
+      out[key] = copy;
+    } else out[key] = value;
+  }
+  return out;
+}
+
 async function commit(base: string, updates: Record<string, unknown>): Promise<void> {
   try {
     await update(ref(db(), base), updates);
   } catch (error) {
-    const stripped = Object.fromEntries(Object.entries(updates).filter(([key]) => !key.startsWith("appointmentEvents/")));
-    if (!/permission[_ ]denied/i.test(String((error as Error).message)) || Object.keys(stripped).length === Object.keys(updates).length) throw error;
-    await update(ref(db(), base), stripped);
+    const hadExtras = Object.keys(updates).some(isExtra);
+    if (!/permission[_ ]denied/i.test(String((error as Error).message)) || !hadExtras) throw error;
+    await update(ref(db(), base), withoutExtras(updates));
   }
 }
 
@@ -126,6 +171,7 @@ const AUDITED: Record<string, { noun: string; area: string }> = {
   procedures: { noun: "procedimento", area: "Estoque" },
   info: { noun: "configurações da clínica", area: "Configurações" },
   bills: { noun: "conta da empresa", area: "Financeiro" },
+  suppliers: { noun: "fornecedor", area: "Estoque" },
 };
 
 function trail(path: string, verb: "Cadastrou" | "Alterou" | "Excluiu", data?: Record<string, unknown>, label?: string, extra?: string) {
@@ -212,7 +258,10 @@ export async function restoreFromTrash(session: Session, id: string, item: Trash
 /** Apaga de vez itens da lixeira (so a gestao). */
 export async function purgeTrash(session: Session, items: WithId<TrashItem>[]) {
   if (items.length === 0) return;
-  await update(ref(db()), Object.fromEntries(items.map((item) => [`${session.base}/trash/${item.id}`, null])));
+  const updates = Object.fromEntries(items.map((item) => [`${session.base}/trash/${item.id}`, null as null]));
+  // A ficha apagada de vez leva junto os dados de saude do cliente (as regras deixam a gestao apagar os de quem ja nao tem ficha).
+  for (const item of items) if (item.collection === "clients") updates[`${session.base}/clientHealth/${item.itemId}`] = null;
+  await update(ref(db()), updates);
   logAudit(session, { action: "Esvaziou a lixeira", target: `${items.length} item(ns)`, area: "Outros", detail: items.slice(0, 5).map((item) => item.label ?? item.itemId).join(", ") });
 }
 
@@ -220,15 +269,18 @@ export async function purgeTrash(session: Session, items: WithId<TrashItem>[]) {
  * Estorna um lancamento: ele continua no historico (com quem, quando e por que), mas deixa de contar nos totais. Se era
  * o pagamento de um atendimento (ou o sinal), o valor volta a ficar em aberto. Despesas estornadas ficam "canceladas".
  */
-export async function reverseTransaction(session: Session, transaction: WithId<Transaction>, reason: string) {
+export async function reverseTransaction(session: Session, transaction: WithId<Transaction>, reason: string, use?: ApprovalUse) {
+  await assertMonthOpen(session, transaction.date);
   const why = reason.trim();
   if (why.length < 5) throw new Error("Informe o motivo do estorno (pelo menos 5 letras).");
   if (transaction.status === "estornado") throw new Error("Este lançamento já foi estornado.");
   if (transaction.category === "Pacotes") throw new Error("Pacote vendido: cancele as sessões do pacote com a administração antes de estornar o pagamento.");
+  requireApproval(session, transaction.amount, use);
   const updates: Updates = {
     [`transactions/${transaction.id}/status`]: "estornado",
-    [`transactions/${transaction.id}/reversal`]: { at: serverTimestamp(), by: session.uid, byName: session.name.slice(0, 60), reason: why.slice(0, 200) },
+    [`transactions/${transaction.id}/reversal`]: { at: serverTimestamp(), by: session.uid, byName: session.name.slice(0, 60), reason: why.slice(0, 200), ...(use ? { approvalId: use.id } : {}) },
   };
+  if (use) spendApproval(updates, session, use.id);
   if (transaction.type === "receita" && transaction.appointmentId) {
     const id = transaction.appointmentId;
     const appointment = ((await get(ref(db(), `${session.base}/appointments/${id}`))).val() ?? null) as Appointment | null;
@@ -248,7 +300,7 @@ export async function reverseTransaction(session: Session, transaction: WithId<T
   logAudit(session, {
     action: transaction.type === "receita" ? "Estornou pagamento" : "Cancelou despesa",
     target: transaction.description || transaction.category,
-    detail: `${formatMoney(transaction.amount)} de ${transaction.date}`,
+    detail: `${formatMoney(transaction.amount)} de ${transaction.date}${use?.requestedByName ? ` · pedido de ${use.requestedByName}` : ""}`,
     area: "Financeiro",
     refType: "transaction",
     refId: transaction.id,
@@ -280,8 +332,9 @@ export async function createClient(
 /* ------------------- Portal do cliente: espelho dos atendimentos dele ------------------- */
 
 /** Recorte do atendimento que o cliente pode ver (sem comissao nem observacoes internas). */
-function portalFields(a: Pick<Appointment, "date" | "start" | "end" | "procedureName" | "professionalName" | "price" | "status" | "deposit" | "depositPaid">): PortalAppointment {
+function portalFields(a: Pick<Appointment, "date" | "start" | "end" | "procedureName" | "professionalName" | "professionalId" | "price" | "status" | "deposit" | "depositPaid">): PortalAppointment {
   return {
+    ...(a.professionalId ? { professionalId: a.professionalId } : {}),
     date: a.date,
     start: a.start,
     end: a.end,
@@ -524,6 +577,8 @@ export async function addMember(session: Session, input: DirectMemberInput): Pro
  * horario dessa pessoa e marca o pedido como atendido. O login em si e apagado depois pelo servidor (/api/privacy/erase-login).
  */
 export async function eraseClientData(session: Session, request: WithId<PrivacyRequest>): Promise<{ anonymized: number }> {
+  // Termos assinados e dados de saude so o administrador apaga (regras do banco): com outra pessoa a exclusao ficaria pela metade.
+  if (!session.canRelease) throw new Error("Só o administrador faz a exclusão dos dados de um cliente.");
   const uid = request.uid;
   const account = ((await get(ref(db(), `${session.base}/accounts/${uid}`))).val() ?? null) as Account | null;
   const linked = (await get(query(ref(db(), `${session.base}/clients`), orderByChild("uid"), equalTo(uid))).catch(() => null))?.val() as Record<string, Client> | null;
@@ -542,6 +597,8 @@ export async function eraseClientData(session: Session, request: WithId<PrivacyR
   let anonymized = 0;
   // A copia na lixeira (se a ficha ja foi excluida antes) tambem sai: exclusao LGPD e completa.
   for (const clientId of clientIds) updates[`trash/clients-${clientId}`] = null;
+  // A foto de perfil do cliente tambem e dado pessoal: sai junto.
+  if (request.uid) updates[`accountPhotos/${request.uid}`] = null;
   for (const clientId of clientIds) {
     const current = ((await get(ref(db(), `${session.base}/clients/${clientId}`))).val() ?? null) as Client | null;
     if (!current) continue;
@@ -563,6 +620,17 @@ export async function eraseClientData(session: Session, request: WithId<PrivacyR
     get(ref(db(), `${session.base}/waitlist`)).catch(() => null),
     get(ref(db(), `${session.base}/bookingRequests`)).catch(() => null),
   ]);
+  // Retornos, termos de consentimento (com a assinatura e a foto) e dados de saude do cliente tambem saem na exclusao LGPD.
+  for (const clientId of clientIds) extra[`clientHealth/${clientId}`] = null;
+  for (const clientId of clientIds) {
+    for (const node of ["returns", "consents"] as const) {
+      const snap = await get(query(ref(db(), `${session.base}/${node}`), orderByChild("clientId"), equalTo(clientId))).catch(() => null);
+      for (const id of Object.keys((snap?.val() ?? {}) as Record<string, unknown>)) {
+        extra[`${node}/${id}`] = null;
+        if (node === "consents") extra[`consentFiles/${id}`] = null;
+      }
+    }
+  }
   for (const [id, item] of Object.entries((waitlist?.val() ?? {}) as Record<string, WaitlistEntry>)) {
     if (phone && samePhone(item.phone, phone)) extra[`waitlist/${id}`] = null;
   }
@@ -647,7 +715,9 @@ export async function syncAccountToClient(session: Session, account: WithId<Acco
   const existing =
     clients.find((item) => item.id === account.clientId) ??
     clients.find((item) => item.uid === account.id) ??
-    (account.phone ? clients.find((item) => !item.uid && samePhone(item.phone, account.phone ?? "")) : undefined);
+    (account.phone ? clients.find((item) => !item.uid && samePhone(item.phone, account.phone ?? "")) : undefined) ??
+    // Sem celular na conta (ou ficha com outro numero): o mesmo e-mail tambem identifica a pessoa.
+    (account.email ? clients.find((item) => !item.uid && !!item.email && item.email.trim().toLowerCase() === account.email.trim().toLowerCase()) : undefined);
   if (!existing) {
     const id = `conta-${account.id}`;
     const client: Client = {
@@ -755,6 +825,15 @@ export interface AppointmentInput {
   seriesId?: string;
   /** Orcamento aprovado que originou este agendamento: marca o item como agendado (e o orcamento todo, se era o ultimo). */
   quote?: { token: string; procedureId: string; last: boolean };
+  /** Este atendimento e o RETORNO de um procedimento (returns/{id}): sem cobranca; o retorno passa a "agendado". */
+  returnId?: string;
+  /** Consumo de produtos combinado ao agendar, quando difere do padrao do procedimento (ja com os extras), e a explicacao de cada um. */
+  plannedUsage?: Record<string, number>;
+  plannedNotes?: Record<string, string>;
+  /** Resumo do que passa do padrao ("Toxina: 3 ml (padrao 2)"): vai na linha do tempo e no aviso ao administrador. Vazio = nada acima do padrao. */
+  plannedOverSummary?: string;
+  /** Quem e avisado (gestao) quando o consumo previsto passa do padrao. */
+  adminIds?: string[];
 }
 
 export class SlotTakenError extends Error {
@@ -794,8 +873,40 @@ function releaseResources(updates: Updates, appointment: Pick<Appointment, "date
   }
 }
 
+/**
+ * Conta de cliente (portal) que corresponde a uma ficha ainda sem vinculo, achada pelo celular ou e-mail. Assim o horario marcado
+ * pela equipe aparece para o cliente que ja criou conta, mesmo que a ficha tenha sido cadastrada depois.
+ */
+async function findAccountFor(session: Session, client: Pick<Client, "phone" | "email">): Promise<WithId<Account> | null> {
+  const lookups: [string, string][] = [];
+  const phone = client.phone?.trim();
+  if (phone) lookups.push(["phone", phone], ["phone", formatPhone(phone)]);
+  if (client.email?.trim()) lookups.push(["email", client.email.trim()]);
+  for (const [field, value] of lookups) {
+    const snap = await get(query(ref(db(), `${session.base}/accounts`), orderByChild(field), equalTo(value))).catch(() => null);
+    const free = Object.entries((snap?.val() ?? {}) as Record<string, Account>).find(([, account]) => !account.clientId);
+    if (free) return { ...free[1], id: free[0] };
+  }
+  return null;
+}
+
+async function withLinkedAccount(session: Session, client: WithId<Client>, requestClientUid?: string): Promise<WithId<Client>> {
+  if (client.uid || requestClientUid) return client;
+  const account = await findAccountFor(session, client);
+  if (!account) return client;
+  await linkAccountToClient(session, account.id, client).catch(() => undefined);
+  return { ...client, uid: account.id };
+}
+
+/** Mensagem automatica da clinica na conversa do cliente (so se ele tem conta). Nunca trava a acao principal. */
+function tellClient(session: Session, clientUid: string | undefined, clientName: string, text: string): Promise<void> {
+  if (!clientUid) return Promise.resolve();
+  return sendChatMessage(session.base, clientUid, "equipe", { uid: session.uid, name: session.clinic.name.slice(0, 100) }, clientName, text).catch(() => undefined);
+}
+
 export async function createAppointment(session: Session, input: AppointmentInput): Promise<string> {
-  const { date, start, client, procedure, professional } = input;
+  const { date, start, procedure, professional } = input;
+  const client = await withLinkedAccount(session, input.client, input.requestClientUid);
   const end = addMinutes(start, procedure.durationMin);
   const keys = lockKeys({ start, end });
   const locksPath = `${session.base}/slots/${date}/${professional.id}`;
@@ -820,10 +931,14 @@ export async function createAppointment(session: Session, input: AppointmentInpu
     procedureName: procedure.name,
     professionalId: professional.id,
     professionalName: professional.name,
-    price: procedure.price,
+    // Retorno e cortesia do procedimento ja feito: sem valor e sem sinal.
+    price: input.returnId ? 0 : procedure.price,
     status: "agendado",
     notes: input.notes,
-    ...(input.deposit && input.deposit > 0 ? { deposit: input.deposit, depositPaid: false } : {}),
+    ...(!input.returnId && input.deposit && input.deposit > 0 ? { deposit: input.deposit, depositPaid: false } : {}),
+    ...(input.returnId ? { returnId: input.returnId } : {}),
+    ...(input.plannedUsage && Object.keys(input.plannedUsage).length ? { plannedUsage: input.plannedUsage } : {}),
+    ...(input.plannedNotes && Object.keys(input.plannedNotes).length ? { plannedNotes: Object.fromEntries(Object.entries(input.plannedNotes).map(([productId, text]) => [productId, text.trim().slice(0, 300)]).filter(([, text]) => text)) } : {}),
     requestId: input.requestId,
     ...(input.packageId ? { packageId: input.packageId } : {}),
     ...(resourceIds.length ? { resourceIds } : {}),
@@ -838,6 +953,10 @@ export async function createAppointment(session: Session, input: AppointmentInpu
     updates[`quotes/${input.quote.token}/scheduled/${input.quote.procedureId}`] = id;
     if (input.quote.last) updates[`quotes/${input.quote.token}/status`] = "agendado";
   }
+  if (input.requestId && input.requestClientUid && (await get(ref(db(), `${session.base}/portal/${input.requestClientUid}/requests/${input.requestId}`))).exists()) {
+    updates[`portal/${input.requestClientUid}/requests/${input.requestId}/status`] = "confirmado";
+    updates[`portal/${input.requestClientUid}/requests/${input.requestId}/handledAt`] = Date.now();
+  }
   if (input.requestId) {
     updates[`bookingRequests/${input.requestId}/status`] = "confirmado";
     updates[`bookingRequests/${input.requestId}/appointmentId`] = id;
@@ -849,6 +968,13 @@ export async function createAppointment(session: Session, input: AppointmentInpu
   for (const key of keys) updates[`slots/${date}/${professional.id}/${key}`] = id;
   for (const resourceId of resourceIds) for (const key of keys) updates[`resourceSlots/${date}/${resourceId}/${key}`] = id;
   addEvent(updates, session, id, "agendado", `${date} ${start} com ${professional.name}${input.requestId ? " · pedido online confirmado" : ""}${input.deposit ? ` · sinal ${formatMoney(input.deposit)}` : ""}`);
+  if (input.plannedOverSummary) addEvent(updates, session, id, "estoque", `Consumo previsto acima do padrão: ${input.plannedOverSummary}`.slice(0, 300));
+  if (input.returnId) {
+    updates[`returns/${input.returnId}/status`] = "agendado";
+    updates[`returns/${input.returnId}/returnAppointmentId`] = id;
+    updates[`returns/${input.returnId}/scheduledDate`] = date;
+    returnEvent(updates, session, input.returnId, "agendado", { date, note: `${start} com ${professional.name}` });
+  }
 
   try {
     await commit(session.base, updates);
@@ -863,6 +989,16 @@ export async function createAppointment(session: Session, input: AppointmentInpu
     detail: `${date} ${start} com ${professional.name}`,
     area: "Agenda",
   });
+  // Produto previsto acima do padrao: a gestao fica sabendo ja ao agendar (o administrador nao precisa se avisar).
+  if (input.plannedOverSummary && !session.canRelease && input.adminIds?.length) {
+    await notify(session, input.adminIds, {
+      title: "Uso de produto previsto acima do padrão",
+      body: `${session.name} agendou ${procedure.name} (${client.name}, ${date.split("-").reverse().slice(0, 2).join("/")} às ${start}) com ${input.plannedOverSummary}`.slice(0, 220),
+      type: "estoque",
+      href: `/agenda?data=${date}&abrir=${id}`,
+    }).catch(() => undefined);
+  }
+  if (!input.seriesId) void tellClient(session, clientUid, client.name, bookedMessage(client.name, { procedureName: procedure.name, date, start, professionalName: professional.name }));
   await notify(session, [professional.id], {
     title: "Novo agendamento",
     body: `${procedure.name} com ${client.name} em ${date.split("-").reverse().join("/")} às ${start}`,
@@ -890,6 +1026,16 @@ export async function setAppointmentStatus(
       updates[`slots/${appointment.date}/${appointment.professionalId}/${key}`] = null;
     }
     releaseResources(updates, appointment);
+    // Retorno que ia acontecer neste atendimento: volta a ficar pendente (com o registro de que a pessoa faltou ou desmarcou).
+    if (appointment.returnId) {
+      updates[`returns/${appointment.returnId}/status`] = "pendente";
+      updates[`returns/${appointment.returnId}/returnAppointmentId`] = null;
+      updates[`returns/${appointment.returnId}/scheduledDate`] = null;
+      returnEvent(updates, session, appointment.returnId, status === "faltou" ? "faltou" : "contato", {
+        date: appointment.date,
+        ...(status === "cancelado" ? { note: `O retorno agendado para ${appointment.date.split("-").reverse().join("/")} foi desmarcado.` } : {}),
+      });
+    }
   }
   await commit(session.base, updates);
   logAudit(session, {
@@ -898,6 +1044,10 @@ export async function setAppointmentStatus(
     detail: `${appointment.date} ${appointment.start} com ${appointment.professionalName}`,
     area: "Agenda",
   });
+  if (!options.viaLink && (status === "confirmado" || status === "cancelado")) {
+    const info = { procedureName: appointment.procedureName, date: appointment.date, start: appointment.start, professionalName: appointment.professionalName };
+    void tellClient(session, appointment.clientUid, appointment.clientName, status === "confirmado" ? confirmedMessage(info) : cancelledMessage(info));
+  }
   if (status === "cancelado" && options.offerWaitlist !== false && appointment.date >= toISODate(new Date())) {
     // Efeito colateral: uma falha aqui nunca desfaz o cancelamento.
     void offerFreedSlot(session, appointment).catch(() => undefined);
@@ -932,8 +1082,8 @@ export async function startService(session: Session, appointment: WithId<Appoint
 }
 
 /**
- * Vaga aberta: avisa as primeiras pessoas da lista de espera daquele procedimento. Com SMS ativado, manda o link de
- * agendamento e marca como "avisado"; sem SMS, avisa a recepcao e a gestao pelo sino para chamarem pelo WhatsApp.
+ * Vaga aberta: avisa a recepcao e a gestao pelo sino que ha pessoas na lista de espera querendo aquele procedimento,
+ * para elas avisarem por SMS (pelo celular de quem usa o sistema) em Lista de espera.
  */
 export async function offerFreedSlot(session: Session, appointment: Pick<Appointment, "procedureId" | "procedureName" | "date" | "start">) {
   const snap = await get(query(ref(db(), `${session.base}/waitlist`), orderByChild("status"), equalTo("aguardando")));
@@ -941,16 +1091,6 @@ export async function offerFreedSlot(session: Session, appointment: Pick<Appoint
   const matches = waitlistMatches(entries, appointment);
   if (matches.length === 0) return;
   const when = `${appointment.date.split("-").reverse().slice(0, 2).join("/")} às ${appointment.start}`;
-  const link = waitlistBookingLink(appOrigin(), session.clinicId, appointment.procedureId);
-  const result = await sendSms(
-    session,
-    "cliente",
-    matches.map((item) => ({ to: item.phone, text: waitlistMessage(session.clinic.name, item.name, item.procedureName, link) })),
-  ).catch(() => null);
-  const sent = result?.configured ? matches.filter((item) => !result.failed.some((fail) => fail.to === item.phone)) : [];
-  if (sent.length) {
-    await update(ref(db(), `${session.base}/waitlist`), Object.fromEntries(sent.map((item) => [`${item.id}/status`, "avisado"])));
-  }
   const members = ((await get(ref(db(), `${session.base}/members`))).val() ?? {}) as Record<string, Member>;
   const staff = Object.entries(members)
     .filter(([, member]) => member.active && (hasFullAccess(member.role) || member.role === "recepcao"))
@@ -960,9 +1100,7 @@ export async function offerFreedSlot(session: Session, appointment: Pick<Appoint
     staff,
     {
       title: `Vaga aberta: ${appointment.procedureName} (${when})`,
-      body: sent.length
-        ? `Avisamos ${sent.length} pessoa(s) da lista de espera por SMS: ${sent.map((item) => item.name).join(", ")}.`
-        : `${matches.length} pessoa(s) na lista de espera querem esse procedimento: ${matches.map((item) => item.name).join(", ")}. Chame pelo WhatsApp em Lista de espera.`,
+      body: `${matches.length} pessoa(s) na lista de espera querem esse procedimento: ${matches.map((item) => item.name).join(", ")}. Avise por SMS em Lista de espera.`,
       type: "agenda",
       href: "/espera",
     },
@@ -1010,9 +1148,14 @@ export async function rescheduleAppointment(
     start: input.start,
     end,
     professionalName: input.professional.name,
+    professionalId: input.professional.id,
     status: "agendado",
   });
   addEvent(updates, session, appointment.id, "reagendado", `de ${appointment.date} ${appointment.start} para ${input.date} ${input.start} com ${input.professional.name}`);
+  if (appointment.returnId) {
+    updates[`returns/${appointment.returnId}/scheduledDate`] = input.date;
+    returnEvent(updates, session, appointment.returnId, "agendado", { date: input.date, note: `Retorno remarcado de ${appointment.date.split("-").reverse().join("/")} ${appointment.start}.` });
+  }
 
   try {
     await commit(session.base, updates);
@@ -1043,16 +1186,8 @@ export async function rescheduleAppointment(
     });
   }
   // Cliente com conta: o aviso entra na conversa dele (o horario novo tambem aparece no painel).
-  if (appointment.clientUid) {
-    await sendChatMessage(
-      session.base,
-      appointment.clientUid,
-      "equipe",
-      { uid: session.uid, name: session.name },
-      appointment.clientName,
-      `Seu horário de ${appointment.procedureName} foi reagendado para ${when}. Responda aqui para confirmar.`,
-    ).catch(() => undefined);
-  }
+  const info = { procedureName: appointment.procedureName, date: input.date, start: input.start, professionalName: input.professional.name };
+  await tellClient(session, appointment.clientUid, appointment.clientName, rescheduledMessage(info, appointment));
 }
 
 const RECEIPT_PREFIX = "data:image/jpeg;base64,";
@@ -1066,6 +1201,18 @@ function requireReceipt(receipt: string | undefined): string {
 /** Foto do recibo, gravada em `receipts/{transactionId}` junto com o lancamento (mesma gravacao atomica). */
 function receiptEntry(session: Session, transactionId: string, amount: number, image: string) {
   return { image, transactionId, amount, createdBy: session.uid, createdByName: session.name, createdAt: serverTimestamp() };
+}
+
+/**
+ * Anexa o recibo ao pagamento e grava a "impressao digital" da foto (SHA-256): o mesmo arquivo nao serve a dois pagamentos
+ * (as regras do banco recusam repetir a impressao digital). Tudo na mesma gravacao atomica do lancamento.
+ */
+async function attachReceipt(session: Session, updates: Updates, transactionId: string, amount: number, image: string) {
+  const hash = await sha256Hex(image);
+  const used = await get(ref(db(), `${session.base}/receiptHashes/${hash}`)).catch(() => null);
+  if (used?.exists()) throw new Error("Esta foto de recibo já foi usada em outro pagamento. Tire uma foto nova do comprovante deste pagamento.");
+  updates[`receipts/${transactionId}`] = { ...receiptEntry(session, transactionId, amount, image), hash };
+  updates[`receiptHashes/${hash}`] = { transactionId, by: session.uid, at: serverTimestamp() };
 }
 
 /** Marca (ou, com `null`, desmarca) o dia em que a equipe foi avisada por SMS de pagamentos em aberto. */
@@ -1094,8 +1241,14 @@ export interface CompletionInput {
   paid: boolean;
   /** Foto nitida do recibo. Obrigatoria quando `paid` e ha valor a receber. */
   receipt?: string;
-  /** Materiais do procedimento no momento da conclusao. */
+  /** Retorno que este procedimento pede (datas pela regra do procedimento); ignorado se o proprio atendimento ja e um retorno. */
+  returnPlan?: ReturnPlan | null;
+  /** Materiais do procedimento no momento da conclusao (a ficha padrao). */
   materials: Record<string, number>;
+  /** O que foi de fato usado (padrao ajustado e produtos extras). Sem isso vale o padrao. */
+  used?: Record<string, number>;
+  /** Explicacao de cada produto usado acima do padrao ou fora da ficha (obrigatoria para quem nao e da gestao). */
+  justifications?: Record<string, string>;
   products: Map<string, WithId<Product>>;
   commissionPct: number;
   adminIds: string[];
@@ -1124,30 +1277,70 @@ export async function completeAppointment(session: Session, appointment: WithId<
 
   const lowStock: string[] = [];
   const consumed: string[] = [];
-  for (const [productId, quantity] of Object.entries(input.materials)) {
+  const flagged: string[] = [];
+  for (const [productId, quantity] of Object.entries(input.used ?? input.materials)) {
     const product = input.products.get(productId);
-    if (!product) continue;
+    if (!product || !(quantity > 0)) continue;
+    // Padrao: o que a ficha do procedimento preve. Acima disso (ou produto fora da ficha) a pessoa explica e a gestao confere.
+    const expected = input.materials[productId] ?? 0;
+    const over = quantity > expected + QTY_EPSILON;
+    const justification = input.justifications?.[productId]?.trim() ?? "";
+    if (over && !session.isAdmin && justification.length < 5) throw new Error(`Explique por que usou ${formatQty(quantity, product.unit)} de ${product.name} (o padrão é ${formatQty(expected, product.unit)}).`);
+    // Uma unica baixa padrao por atendimento e produto (a chave e "atendimento:produto"); o resto tem chave propria.
+    const movementId = over || expected === 0 ? newKey(`${session.base}/stockMovements`) : `${appointment.id}:${productId}`;
     // increment() e resolvido no servidor: duas baixas simultaneas nao se sobrescrevem.
     updates[`products/${productId}/quantity`] = increment(-quantity);
+    updates[`products/${productId}/lastMovement`] = movementId;
     const movement: StockMovement = {
       productId,
       productName: product.name,
       type: "saida",
       quantity,
-      reason: `Atendimento: ${appointment.procedureName} (${appointment.clientName})`,
+      delta: -quantity,
+      reason: `Atendimento: ${appointment.procedureName} (${appointment.clientName})`.slice(0, 300),
       appointmentId: appointment.id,
+      procedureId: appointment.procedureId,
+      expected,
+      ...(justification ? { justification: justification.slice(0, 300) } : {}),
+      ...(over && !session.isAdmin ? { review: "pendente" as const } : {}),
       userId: session.uid,
       userName: session.name,
       createdAt: now,
     };
-    updates[`stockMovements/${newKey(`${session.base}/stockMovements`)}`] = movement;
-    consumed.push(`${quantity} ${product.unit} de ${product.name}`);
+    updates[`stockMovements/${movementId}`] = movement;
+    consumed.push(`${formatQty(quantity, product.unit)} de ${product.name}`);
+    if (over) flagged.push(`${product.name}: ${formatQty(quantity, product.unit)} (padrão ${formatQty(expected, product.unit)})`);
     if (product.quantity > product.minQuantity && product.quantity - quantity <= product.minQuantity) {
       lowStock.push(product.name);
     }
   }
 
-  if (consumed.length) addEvent(updates, session, appointment.id, "estoque", `Baixou: ${consumed.join(", ")}`);
+  if (consumed.length) addEvent(updates, session, appointment.id, "estoque", `Baixou: ${consumed.join(", ")}${flagged.length ? ` · acima do padrão: ${flagged.join("; ")}` : ""}`);
+
+  // Retorno: este atendimento era o retorno de outro (fecha aquele), ou o procedimento pede que a pessoa volte (cria o retorno).
+  if (appointment.returnId) {
+    updates[`returns/${appointment.returnId}/status`] = "realizado";
+    returnEvent(updates, session, appointment.returnId, "realizado", { date: appointment.date });
+  } else if (input.returnPlan) {
+    const returnId = newKey(`${session.base}/returns`);
+    updates[`returns/${returnId}`] = {
+      clientId: appointment.clientId,
+      clientName: appointment.clientName,
+      procedureId: appointment.procedureId,
+      procedureName: appointment.procedureName,
+      professionalId: appointment.professionalId,
+      professionalName: appointment.professionalName,
+      appointmentId: appointment.id,
+      originDate: appointment.date,
+      dueDate: input.returnPlan.dueDate,
+      limitDate: input.returnPlan.limitDate,
+      ...(input.returnPlan.note ? { note: input.returnPlan.note.slice(0, 400) } : {}),
+      status: "pendente",
+      createdAt: serverTimestamp(),
+      createdBy: session.uid,
+      events: { [newKey(`${session.base}/returns/${returnId}/events`)]: { at: serverTimestamp(), by: session.uid, byName: session.name.slice(0, 60), kind: "criado" } },
+    };
+  }
 
   // Sinal ja recebido vira credito: so o restante entra como receita do atendimento (o sinal foi lancado ao ser recebido).
   const due = amountDue(appointment);
@@ -1181,7 +1374,7 @@ export async function completeAppointment(session: Session, appointment: WithId<
     };
     const transactionId = newKey(`${session.base}/transactions`);
     updates[`transactions/${transactionId}`] = transaction;
-    if (receipt) updates[`receipts/${transactionId}`] = receiptEntry(session, transactionId, due, receipt);
+    if (receipt) await attachReceipt(session, updates, transactionId, due, receipt);
     addEvent(updates, session, appointment.id, "pagamento", `${formatMoney(due)} · ${input.method}${receipt ? " · recibo anexado" : ""}`, transactionId);
   }
 
@@ -1196,6 +1389,14 @@ export async function completeAppointment(session: Session, appointment: WithId<
   if (lowStock.length) {
     const alert = { title: "Estoque baixo", body: `${lowStock.join(", ")} atingiu o estoque mínimo.` };
     await notify(session, input.adminIds, { ...alert, type: "estoque", href: "/estoque" }, true);
+  }
+  if (flagged.length && !session.isAdmin) {
+    await notify(session, input.adminIds, {
+      title: "Uso de produto acima do padrão",
+      body: `${session.name} em ${appointment.procedureName} (${appointment.clientName}): ${flagged.join("; ").slice(0, 160)}. Confira em Estoque.`,
+      type: "estoque",
+      href: "/estoque",
+    });
   }
   if (!settled) {
     await notify(session, input.adminIds, {
@@ -1228,6 +1429,7 @@ export interface PaymentInput {
  */
 export async function registerPayment(session: Session, input: PaymentInput) {
   const { appointment } = input;
+  await assertMonthOpen(session, input.date);
   const receipt = requireReceipt(input.receipt);
   if (input.method === "credito") {
     const problem = installmentsError(input.amount, input.installments ?? null);
@@ -1252,10 +1454,8 @@ export async function registerPayment(session: Session, input: PaymentInput) {
     createdAt: now,
   };
   const transactionId = newKey(`${session.base}/transactions`);
-  const updates: Updates = {
-    [`transactions/${transactionId}`]: transaction,
-    [`receipts/${transactionId}`]: receiptEntry(session, transactionId, input.amount, receipt),
-  };
+  const updates: Updates = { [`transactions/${transactionId}`]: transaction };
+  await attachReceipt(session, updates, transactionId, input.amount, receipt);
   if (appointment) addEvent(updates, session, appointment.id, "pagamento", `${formatMoney(input.amount)} · ${input.method} · recibo anexado`, transactionId);
   if (appointment) {
     const path = `appointments/${appointment.id}`;
@@ -1308,8 +1508,8 @@ export async function receiveDeposit(
   const updates: Updates = {
     [`appointments/${appointment.id}/depositPaid`]: true,
     [`transactions/${transactionId}`]: transaction,
-    [`receipts/${transactionId}`]: receiptEntry(session, transactionId, amount, receipt),
   };
+  await attachReceipt(session, updates, transactionId, amount, receipt);
   mirror(updates, appointment.clientUid, appointment.id, { depositPaid: true });
   addEvent(updates, session, appointment.id, "sinal", `${formatMoney(amount)} · ${method} · recibo anexado`, transactionId);
   await commit(session.base, updates);
@@ -1320,12 +1520,19 @@ export async function receiveDeposit(
 
 /** Atualiza o andamento de um pedido da pagina publica (contatado, recusado...). */
 export async function updateBookingRequest(session: Session, id: string, data: { status: BookingStatus; staffNote?: string }) {
+  const request = ((await get(ref(db(), `${session.base}/bookingRequests/${id}`))).val() ?? null) as BookingRequest | null;
   await patchItem(`${session.base}/bookingRequests/${id}`, {
     status: data.status,
     handledByName: session.name,
     handledAt: Date.now(),
     ...(data.staffNote ? { staffNote: data.staffNote } : {}),
   });
+  // Pedido de quem tem conta: o cliente ve a resposta no portal e na conversa.
+  if (request?.clientUid && data.status === "recusado") {
+    const mine = `${session.base}/portal/${request.clientUid}/requests/${id}`;
+    if ((await get(ref(db(), mine))).exists()) await update(ref(db(), mine), { status: "recusado", handledAt: Date.now() }).catch(() => undefined);
+    void tellClient(session, request.clientUid, request.name, requestDeclinedMessage({ procedureName: request.procedureName ?? "horário", date: request.date, start: request.start }));
+  }
 }
 
 const TOKEN_ALPHABET = "abcdefghijkmnpqrstuvwxyz23456789";
@@ -1352,34 +1559,207 @@ export async function createIntakeLink(session: Session, input: { name: string; 
 
 /* -------------------------------------- Estoque -------------------------------------- */
 
+/**
+ * Movimentacao manual do estoque. Quem nao e da gestao so registra SAIDA, sempre com o motivo e uma explicacao: ela fica
+ * "pendente" ate a gestao conferir (autorizar ou marcar como sem autorizacao, que pode ser cobrada no salario). Entrada e ajuste
+ * de saldo sao so da gestao. Toda mudanca de saldo aponta para a movimentacao (as regras do banco exigem).
+ */
 export async function moveStock(
   session: Session,
   product: WithId<Product>,
   type: MovementType,
   quantity: number,
   reason: string,
+  extra: { category?: MovementCategory; justification?: string; notifyIds?: string[] } = {},
 ) {
+  const manager = session.isAdmin;
+  if (!manager && type !== "saida") throw new Error("Só a gestão dá entrada ou ajusta o saldo do estoque. Registre a saída com o motivo.");
+  const justification = extra.justification?.trim() ?? "";
+  if (!manager && justification.length < 5) throw new Error("Explique a retirada (pelo menos 5 letras): para quem, para quê.");
+  const delta = type === "entrada" ? quantity : type === "saida" ? -quantity : round3(quantity - product.quantity);
+  const id = newKey(`${session.base}/stockMovements`);
   const movement: StockMovement = {
     productId: product.id,
     productName: product.name,
     type,
     quantity,
-    reason,
+    delta,
+    reason: reason.slice(0, 300),
+    ...(extra.category ? { category: extra.category } : {}),
+    ...(justification ? { justification: justification.slice(0, 300) } : {}),
+    ...(!manager && type === "saida" ? { review: "pendente" as const } : {}),
     userId: session.uid,
     userName: session.name,
     createdAt: Date.now(),
   };
-  const value = type === "ajuste" ? quantity : increment(type === "entrada" ? quantity : -quantity);
-  await update(ref(db(), session.base), {
-    [`products/${product.id}/quantity`]: value,
-    [`stockMovements/${newKey(`${session.base}/stockMovements`)}`]: movement,
+  await commit(session.base, {
+    [`products/${product.id}/quantity`]: type === "ajuste" ? quantity : increment(delta),
+    [`products/${product.id}/lastMovement`]: id,
+    [`stockMovements/${id}`]: movement,
   });
+  const pending = movement.review === "pendente";
   logAudit(session, {
     action: type === "entrada" ? "Deu entrada no estoque" : type === "saida" ? "Deu saída no estoque" : "Ajustou o estoque",
     target: product.name,
-    detail: `${quantity} ${product.unit}${reason ? ` · ${reason}` : ""}`,
+    detail: `${formatQty(quantity, product.unit)}${reason ? ` · ${reason}` : ""}${pending ? " · aguardando conferência da gestão" : ""}`,
+    area: "Estoque",
+    refType: "stockMovements",
+    refId: id,
+  });
+  if (pending && extra.notifyIds?.length) {
+    await notify(session, extra.notifyIds, { title: "Retirada de estoque para conferir", body: `${session.name} retirou ${formatQty(quantity, product.unit)} de ${product.name}: ${justification.slice(0, 80)}`, type: "estoque", href: "/estoque" });
+  }
+}
+
+/** A gestao confere uma saida pendente: autoriza, ou marca "sem autorizacao" (e a administracao pode cobrar no salario). */
+export async function reviewMovement(session: Session, movement: WithId<StockMovement>, decision: "autorizada" | "sem_autorizacao", note?: string) {
+  if (movement.review !== "pendente") throw new Error("Esta retirada já foi conferida.");
+  if (movement.userId === session.uid) throw new Error("Outra pessoa da gestão precisa conferir a sua retirada.");
+  const why = note?.trim() ?? "";
+  if (decision === "sem_autorizacao" && why.length < 3) throw new Error("Explique por que não foi autorizada (pelo menos 3 letras).");
+  await update(ref(db(), `${session.base}/stockMovements/${movement.id}`), {
+    review: decision,
+    reviewedBy: session.uid,
+    reviewedByName: session.name.slice(0, 60),
+    reviewedAt: serverTimestamp(),
+    ...(why ? { reviewNote: why.slice(0, 300) } : {}),
+  });
+  logAudit(session, {
+    action: decision === "autorizada" ? "Autorizou retirada de estoque" : "Marcou retirada de estoque sem autorização",
+    target: `${movement.quantity} de ${movement.productName}`,
+    detail: `${movement.userName}${why ? ` · ${why}` : ""}`,
+    area: "Estoque",
+    refType: "stockMovements",
+    refId: movement.id,
+  });
+  await notify(session, [movement.userId], {
+    title: decision === "autorizada" ? "Retirada autorizada" : "Retirada sem autorização",
+    body: `${movement.quantity} de ${movement.productName}: ${decision === "autorizada" ? "a gestão autorizou." : `a gestão não autorizou${why ? ` (${why})` : ""}. Pode ser cobrada no salário.`}`,
+    type: "estoque",
+    href: "/estoque",
+  });
+}
+
+/** Contagem cega do estoque (so a gestao): o que foi contado vira o novo saldo; a diferenca fica registrada com o valor. */
+export async function applyStockCount(session: Session, lines: CountLine[], note: string) {
+  if (!session.isAdmin) throw new Error("Só a gestão confere e ajusta o estoque.");
+  const changed = lines.filter((line) => line.difference !== 0);
+  if (changed.length === 0) return { adjusted: 0, shortage: 0 };
+  const why = note.trim();
+  if (changed.some((line) => line.difference < 0) && why.length < 3) throw new Error("Há falta no estoque: explique o que aconteceu (pelo menos 3 letras).");
+  const updates: Updates = {};
+  const now = Date.now();
+  for (const line of changed) {
+    const id = newKey(`${session.base}/stockMovements`);
+    const movement: StockMovement = {
+      productId: line.productId,
+      productName: line.name,
+      type: "ajuste",
+      quantity: line.counted,
+      delta: line.difference,
+      reason: `Contagem de estoque${why ? `: ${why}` : ""}`.slice(0, 300),
+      systemQuantity: line.system,
+      counted: line.counted,
+      userId: session.uid,
+      userName: session.name,
+      createdAt: now,
+    };
+    updates[`stockMovements/${id}`] = movement;
+    updates[`products/${line.productId}/quantity`] = line.counted;
+    updates[`products/${line.productId}/lastMovement`] = id;
+  }
+  await update(ref(db(), session.base), updates);
+  const shortage = changed.filter((line) => line.value < 0).reduce((sum, line) => sum - line.value, 0);
+  logAudit(session, {
+    action: "Contou o estoque",
+    target: `${lines.length} produto(s) contado(s)`,
+    detail: `${changed.length} com diferença${shortage ? ` · falta de ${formatMoney(shortage)} em custo` : ""}${why ? ` · ${why}` : ""}`,
     area: "Estoque",
   });
+  return { adjusted: changed.length, shortage };
+}
+
+/* ----------------------------- Pagamento e salarios: descontos ----------------------------- */
+
+export interface SalaryDiscountInput {
+  member: { id: string; name: string };
+  /** Mes da folha ("yyyy-MM"). */
+  month: string;
+  /** Centavos. */
+  amount: number;
+  kind: DiscountKind;
+  reason: string;
+  /** Saidas de estoque cobradas (viram "sem autorizacao" e ficam ligadas ao desconto). */
+  movements?: WithId<StockMovement>[];
+}
+
+/** Lanca um desconto no salario (so o administrador). A pessoa e avisada e ve o desconto no extrato dela. */
+export async function createSalaryDiscount(session: Session, input: SalaryDiscountInput): Promise<string> {
+  if (!session.canRelease) throw new Error("Só o administrador lança desconto no salário.");
+  if (!(input.amount > 0)) throw new Error("Informe o valor do desconto.");
+  const reason = input.reason.trim();
+  if (reason.length < 3) throw new Error("Explique o motivo do desconto (pelo menos 3 letras).");
+  const id = newKey(`${session.base}/salaryDiscounts`);
+  const discount = {
+    memberId: input.member.id,
+    memberName: input.member.name.slice(0, 60),
+    month: input.month,
+    amount: Math.round(input.amount),
+    kind: input.kind,
+    reason: reason.slice(0, 300),
+    ...(input.movements?.length ? { movementIds: Object.fromEntries(input.movements.map((movement) => [movement.id, true])) } : {}),
+    status: "ativo",
+    createdBy: session.uid,
+    createdByName: session.name.slice(0, 60),
+    createdAt: serverTimestamp(),
+  };
+  const updates: Updates = { [`salaryDiscounts/${id}`]: discount };
+  for (const movement of input.movements ?? []) {
+    if (movement.userId !== input.member.id) throw new Error("A retirada escolhida é de outra pessoa.");
+    if (movement.discountId) throw new Error("Uma das retiradas já foi cobrada em outro desconto.");
+    updates[`stockMovements/${movement.id}/discountId`] = id;
+    if (movement.review !== "sem_autorizacao") {
+      updates[`stockMovements/${movement.id}/review`] = "sem_autorizacao";
+      updates[`stockMovements/${movement.id}/reviewedBy`] = session.uid;
+      updates[`stockMovements/${movement.id}/reviewedByName`] = session.name.slice(0, 60);
+      updates[`stockMovements/${movement.id}/reviewedAt`] = serverTimestamp();
+    }
+  }
+  await update(ref(db(), session.base), updates);
+  logAudit(session, { action: "Lançou desconto no salário", target: input.member.name, detail: `${formatMoney(input.amount)} · ${reason}`, area: "Equipe", refType: "salaryDiscounts", refId: id });
+  await notify(session, [input.member.id], {
+    title: "Desconto no seu salário",
+    body: `${formatMoney(input.amount)} em ${input.month}: ${reason.slice(0, 100)}. Veja os detalhes e marque “estou ciente” em Extrato.`,
+    type: "pagamento",
+    href: "/extrato",
+  });
+  return id;
+}
+
+/** Cancela um desconto (so o administrador): ele continua no historico, mas deixa de contar. */
+export async function cancelSalaryDiscount(session: Session, discount: WithId<SalaryDiscount>, reason: string) {
+  if (!session.canRelease) throw new Error("Só o administrador cancela desconto no salário.");
+  const why = reason.trim();
+  if (why.length < 5) throw new Error("Informe o motivo do cancelamento (pelo menos 5 letras).");
+  await update(ref(db(), `${session.base}/salaryDiscounts/${discount.id}`), {
+    status: "cancelado",
+    cancelledBy: session.uid,
+    cancelledByName: session.name.slice(0, 60),
+    cancelledAt: serverTimestamp(),
+    cancelReason: why.slice(0, 300),
+  });
+  logAudit(session, { action: "Cancelou desconto no salário", target: discount.memberName, detail: `${formatMoney(discount.amount)} · ${why}`, area: "Equipe", refType: "salaryDiscounts", refId: discount.id, reason: why });
+  await notify(session, [discount.memberId], { title: "Desconto cancelado", body: `O desconto de ${formatMoney(discount.amount)} de ${discount.month} foi cancelado: ${why.slice(0, 100)}.`, type: "pagamento", href: "/extrato" });
+}
+
+/** A propria pessoa marca que viu o desconto ("estou ciente"). */
+export async function acknowledgeSalaryDiscount(session: Session, discount: WithId<SalaryDiscount>) {
+  await update(ref(db(), `${session.base}/salaryDiscounts/${discount.id}`), { ackAt: serverTimestamp() });
+}
+
+/** Valor sugerido para cobrar um conjunto de saidas (so o que e cobravel de cada uma). */
+export function chargeTotal(movements: WithId<StockMovement>[], costs: Map<string, number>): number {
+  return movements.reduce((sum, movement) => sum + chargeableValue(movement, costs), 0);
 }
 
 /* -------------------------------------- Compras -------------------------------------- */
@@ -1388,16 +1768,21 @@ export interface PurchaseInput {
   items: PurchaseItem[];
   justification: string;
   urgency: Urgency;
+  category?: PurchaseCategory;
+  /** Fornecedor ja conhecido (so a gestao escolhe; quem pede nao precisa saber). */
+  supplier?: { id: string; name: string };
 }
 
 export function purchaseTotal(items: PurchaseItem[]): number {
-  return items.reduce((sum, item) => sum + item.quantity * item.unitCost, 0);
+  return Math.round(items.reduce((sum, item) => sum + item.quantity * item.unitCost, 0));
 }
 
 export async function createPurchase(session: Session, input: PurchaseInput, adminIds: string[]) {
   const total = purchaseTotal(input.items);
   const purchase: Purchase = {
     items: input.items.map(compact),
+    ...(input.category ? { category: input.category } : {}),
+    ...(input.supplier ? { supplierId: input.supplier.id, supplierName: input.supplier.name } : {}),
     justification: input.justification,
     urgency: input.urgency,
     status: "pendente",
@@ -1408,8 +1793,8 @@ export async function createPurchase(session: Session, input: PurchaseInput, adm
   };
   await saveItem(`${session.base}/purchases`, null, purchase);
   await notify(session, adminIds, {
-    title: "Nova solicitação de compra",
-    body: `${session.name} solicitou ${input.items.length} item(ns). Motivo: ${input.justification.slice(0, 80)}`,
+    title: "Novo pedido de compra",
+    body: `${session.name} pediu ${input.items.map((item) => item.name).slice(0, 3).join(", ")}${input.items.length > 3 ? "..." : ""}. Motivo: ${input.justification.slice(0, 80)}`.slice(0, 220),
     type: "compra",
     href: "/compras",
   });
@@ -1422,28 +1807,36 @@ export async function decidePurchase(session: Session, purchase: WithId<Purchase
     decidedAt: Date.now(),
     decisionNote: note || null,
   });
+  // A resposta volta para quem pediu: sim ou nao, com o recado de quem decidiu.
   await notify(session, [purchase.requestedBy], {
-    title: approved ? "Compra aprovada" : "Compra rejeitada",
-    body: note || (approved ? "Sua solicitação foi aprovada." : "Sua solicitação foi rejeitada."),
+    title: approved ? "Pedido de compra: sim, vamos comprar" : "Pedido de compra: não vamos comprar",
+    body: `${purchaseTitle(purchase)}. ${note ? `${session.name}: ${note}` : approved ? `${session.name} aprovou o seu pedido.` : `${session.name} não aprovou o seu pedido.`}`.slice(0, 220),
     type: "compra",
     href: "/compras",
   });
 }
 
 /** Recebimento: entra no estoque (criando o produto se for novo) e lanca a despesa. */
-export async function receivePurchase(session: Session, purchase: WithId<Purchase>) {
+export async function receivePurchase(session: Session, purchase: WithId<Purchase>, use?: ApprovalUse) {
+  if (purchase.total > 0) requireApproval(session, purchase.total, use);
   const now = Date.now();
   const updates: Updates = {
     [`purchases/${purchase.id}/status`]: "recebida",
     [`purchases/${purchase.id}/receivedAt`]: now,
   };
+  // Item novo so entra no estoque quando o pedido e de material (categoria de estoque); equipamento e servico viram so despesa.
+  const stockCategory = PURCHASE_CATEGORIES.find((entry) => entry.value === purchase.category)?.stock !== false;
+  // Produto de cada item (o novo ganha o id aqui): o historico de precos do fornecedor liga o preco ao produto.
+  const productIds = new Map<PurchaseItem, string>();
   for (const item of purchase.items) {
+    if (!item.productId && !stockCategory) continue;
     const productId = item.productId ?? newKey(`${session.base}/products`);
+    productIds.set(item, productId);
     if (item.productId) {
       updates[`products/${productId}/quantity`] = increment(item.quantity);
       updates[`products/${productId}/cost`] = item.unitCost;
     } else {
-      const product: Product = { name: item.name, unit: "un", quantity: item.quantity, minQuantity: 0, cost: item.unitCost };
+      const product: Product = { name: item.name, unit: item.unit?.trim() || "un", quantity: item.quantity, minQuantity: 0, cost: item.unitCost };
       updates[`products/${productId}`] = product;
     }
     const movement: StockMovement = {
@@ -1451,26 +1844,54 @@ export async function receivePurchase(session: Session, purchase: WithId<Purchas
       productName: item.name,
       type: "entrada",
       quantity: item.quantity,
+      delta: item.quantity,
       reason: "Compra recebida",
       purchaseId: purchase.id,
       userId: session.uid,
       userName: session.name,
       createdAt: now,
     };
-    updates[`stockMovements/${newKey(`${session.base}/stockMovements`)}`] = movement;
+    const movementId = newKey(`${session.base}/stockMovements`);
+    updates[`stockMovements/${movementId}`] = movement;
+    updates[`products/${productId}/lastMovement`] = movementId;
   }
-  const transaction: Transaction = {
-    type: "despesa",
-    category: "Compra de material",
-    description: purchase.items.map((item) => `${item.quantity}x ${item.name}`).join(", "),
-    amount: purchase.total,
-    date: toISODate(new Date()),
-    status: "pago",
-    purchaseId: purchase.id,
-    createdBy: session.uid,
-    createdAt: now,
-  };
-  updates[`transactions/${newKey(`${session.base}/transactions`)}`] = transaction;
+  // Preco pago a cada fornecedor, por produto: alimenta o historico em Fornecedores (e o comparativo entre compras).
+  if (purchase.supplierId) {
+    const date = toISODate(new Date());
+    for (const item of purchase.items) {
+      if (!(item.quantity > 0)) continue;
+      const priceId = newKey(`${session.base}/supplierPrices/${purchase.supplierId}`);
+      updates[`supplierPrices/${purchase.supplierId}/${priceId}`] = compact<SupplierPrice>({
+        productId: productIds.get(item),
+        productName: item.name,
+        unit: item.unit,
+        unitCost: item.unitCost,
+        quantity: item.quantity,
+        packLabel: item.packLabel,
+        packSize: item.packSize,
+        date,
+        purchaseId: purchase.id,
+        at: now,
+      });
+    }
+  }
+  // Compra sem valor nao gera despesa (as regras do banco exigem valor maior que zero).
+  if (purchase.total > 0) {
+    const transaction: Transaction = {
+      type: "despesa",
+      category: "Compra de material",
+      description: use?.title ?? purchaseTitle(purchase),
+      amount: purchase.total,
+      date: toISODate(new Date()),
+      status: "pago",
+      purchaseId: purchase.id,
+      ...(use ? { approvalId: use.id } : {}),
+      createdBy: session.uid,
+      createdAt: now,
+    };
+    updates[`transactions/${use?.targetId ?? newKey(`${session.base}/transactions`)}`] = transaction;
+    if (use) spendApproval(updates, session, use.id);
+  }
   await commit(session.base, updates);
   await notify(session, [purchase.requestedBy], {
     title: "Compra recebida",
@@ -1478,6 +1899,103 @@ export async function receivePurchase(session: Session, purchase: WithId<Purchas
     type: "compra",
     href: "/estoque",
   });
+}
+
+/**
+ * Antes de receber: a gestao informa de quem comprou e os precos de verdade (o pedido guarda so a estimativa). Grava no pedido e
+ * devolve o pedido ja atualizado, que segue para o recebimento (e para a aprovacao, se o valor pedir).
+ */
+export async function updatePurchaseReceipt(
+  session: Session,
+  purchase: WithId<Purchase>,
+  input: { supplier?: { id: string; name: string } | null; items?: PurchaseItem[] },
+): Promise<WithId<Purchase>> {
+  const changes: Updates = {};
+  const items = input.items ?? purchase.items;
+  if (input.items) {
+    changes.items = input.items.map(compact);
+    changes.total = purchaseTotal(input.items);
+  }
+  if (input.supplier !== undefined) {
+    changes.supplierId = input.supplier?.id ?? null;
+    changes.supplierName = input.supplier?.name ?? null;
+  }
+  if (Object.keys(changes).length === 0) return purchase;
+  await patchItem(`${session.base}/purchases/${purchase.id}`, changes, purchaseTitle(purchase));
+  return {
+    ...purchase,
+    items,
+    total: purchaseTotal(items),
+    ...(input.supplier !== undefined ? { supplierId: input.supplier?.id, supplierName: input.supplier?.name } : {}),
+  };
+}
+
+/* ------------------------------------- Fornecedores ------------------------------------- */
+
+export interface SupplierInput {
+  name: string;
+  contact: string;
+  phone: string;
+  email: string;
+  document: string;
+  city: string;
+  site: string;
+  supplies: string;
+  terms: string;
+  notes: string;
+}
+
+/**
+ * Cadastra ou edita um fornecedor. Renomear tambem troca o nome nos produtos ligados a ele (`linkedProductIds`), que guardam o nome
+ * para a lista e a busca do estoque. Fornecedor nunca e apagado (o historico de compras e precos depende dele): so arquivado.
+ */
+export async function saveSupplier(session: Session, id: string | null, input: SupplierInput, linkedProductIds: string[] = []): Promise<string> {
+  const name = input.name.trim().slice(0, 80);
+  if (!name) throw new Error("Informe o nome do fornecedor.");
+  const phone = digitsOnly(input.phone);
+  if (phone && !isValidPhone(input.phone)) throw new Error("Telefone inválido. Use o DDD, ex.: (11) 3000-0000 ou (11) 90000-0000.");
+  const email = input.email.trim().toLowerCase();
+  if (email && !/^\S+@\S+\.\S+$/.test(email)) throw new Error("E-mail inválido.");
+  const document = digitsOnly(input.document);
+  if (document && document.length !== 11 && document.length !== 14) throw new Error("CPF ou CNPJ inválido: use 11 números (CPF) ou 14 (CNPJ).");
+  let site = input.site.trim();
+  if (site) {
+    if (!/^https?:\/\//i.test(site)) site = `https://${site}`;
+    try {
+      new URL(site);
+    } catch {
+      throw new Error("Endereço do site inválido.");
+    }
+  }
+  const fields: Record<string, string> = {
+    name,
+    contact: input.contact.trim().slice(0, 80),
+    phone: phone.slice(0, 20),
+    email: email.slice(0, 120),
+    document,
+    city: input.city.trim().slice(0, 60),
+    site: site.slice(0, 120),
+    supplies: input.supplies.trim().slice(0, 200),
+    terms: input.terms.trim().slice(0, 200),
+    notes: input.notes.trim().slice(0, 500),
+  };
+  const key = id ?? newKey(`${session.base}/suppliers`);
+  const updates: Updates = {};
+  for (const [field, value] of Object.entries(fields)) updates[`suppliers/${key}/${field}`] = value || null;
+  if (!id) {
+    updates[`suppliers/${key}/active`] = true;
+    updates[`suppliers/${key}/createdAt`] = Date.now();
+  } else {
+    for (const productId of linkedProductIds) updates[`products/${productId}/supplier`] = name;
+  }
+  await commit(session.base, updates);
+  logAudit(session, { action: id ? "Alterou fornecedor" : "Cadastrou fornecedor", target: name, area: "Estoque", refType: "suppliers", refId: key });
+  return key;
+}
+
+/** Arquiva (some das escolhas) ou reativa um fornecedor, sem perder as compras e os precos. */
+export async function setSupplierActive(supplier: WithId<Supplier>, base: string, active: boolean): Promise<void> {
+  await patchItem(`${base}/suppliers/${supplier.id}`, { active }, supplier.name);
 }
 
 /* --------------------------------------- Avisos --------------------------------------- */
@@ -1582,8 +2100,8 @@ export async function seedDemoData(session: Session) {
   const updates: Updates = {};
   const productIds: Record<string, string> = {};
   const products: Product[] = [
-    { name: "Ácido hialurônico 1ml", unit: "seringa", quantity: 12, minQuantity: 4, cost: 38000 },
-    { name: "Toxina botulínica 100U", unit: "frasco", quantity: 6, minQuantity: 2, cost: 65000 },
+    { name: "Ácido hialurônico 1ml", unit: "ml", packLabel: "seringa", packSize: 1, quantity: 12, minQuantity: 4, cost: 38000 },
+    { name: "Toxina botulínica 100U", unit: "U", packLabel: "frasco", packSize: 100, quantity: 600, minQuantity: 200, cost: 650 },
     { name: "Máscara facial calmante", unit: "un", quantity: 40, minQuantity: 10, cost: 900 },
     { name: "Luvas descartáveis", unit: "par", quantity: 200, minQuantity: 50, cost: 60 },
     { name: "Gel condutor 250g", unit: "frasco", quantity: 8, minQuantity: 3, cost: 2200 },
@@ -1617,7 +2135,7 @@ export async function seedDemoData(session: Session) {
       durationMin: 30,
       price: 95000,
       active: true,
-      materials: { [productIds["Toxina botulínica 100U"]]: 0.5, [gloves]: 1 },
+      materials: { [productIds["Toxina botulínica 100U"]]: 50, [gloves]: 1 },
     },
     {
       name: "Drenagem linfática",
@@ -1710,18 +2228,25 @@ export async function openCashDay(session: Session, date: string, openingFloat: 
 }
 
 /** Sangria (dinheiro tirado da gaveta) ou suprimento (colocado nela), sempre com o motivo. */
-export async function addCashMovement(session: Session, date: string, input: { type: "sangria" | "suprimento"; amount: number; reason: string }) {
+export async function addCashMovement(session: Session, date: string, input: { type: "sangria" | "suprimento"; amount: number; reason: string }, use?: ApprovalUse) {
   if (input.amount <= 0) throw new Error("Informe o valor.");
   if (input.reason.trim().length < 3) throw new Error("Informe o motivo (por exemplo: levado ao cofre).");
-  const day = `${session.base}/cashDays/${cashDayKey(date, session.uid)}`;
-  await set(ref(db(), `${day}/movements/${newKey(`${day}/movements`)}`), {
-    type: input.type,
-    amount: input.amount,
-    reason: input.reason.trim().slice(0, 200),
-    at: serverTimestamp(),
-    by: session.uid,
-    byName: session.name.slice(0, 60),
-  });
+  if (input.type === "sangria") requireApproval(session, input.amount, use);
+  const dayKey = cashDayKey(date, session.uid);
+  const movementId = use?.targetId ?? newKey(`${session.base}/cashDays/${dayKey}/movements`);
+  const updates: Updates = {
+    [`cashDays/${dayKey}/movements/${movementId}`]: {
+      type: input.type,
+      amount: input.amount,
+      reason: input.reason.trim().slice(0, 200),
+      at: serverTimestamp(),
+      by: session.uid,
+      byName: session.name.slice(0, 60),
+      ...(use ? { approvalId: use.id } : {}),
+    },
+  };
+  if (use) spendApproval(updates, session, use.id);
+  await update(ref(db(), session.base), updates);
   logAudit(session, { action: input.type === "sangria" ? "Fez sangria no caixa" : "Fez suprimento no caixa", target: formatMoney(input.amount), detail: input.reason, area: "Financeiro" });
 }
 
@@ -1848,11 +2373,12 @@ export async function sellPackage(session: Session, input: SellPackageInput) {
     createdAt: now,
   };
   const transactionId = newKey(`${session.base}/transactions`);
-  await update(ref(db(), session.base), {
+  const updates: Updates = {
     [`clientPackages/${newKey(`${session.base}/clientPackages`)}`]: clientPackage,
     [`transactions/${transactionId}`]: transaction,
-    [`receipts/${transactionId}`]: receiptEntry(session, transactionId, input.price, receipt),
-  });
+  };
+  await attachReceipt(session, updates, transactionId, input.price, receipt);
+  await commit(session.base, updates);
   logAudit(session, { action: "Vendeu pacote", target: `${input.pkg.name} · ${input.client.name}`, detail: `${formatMoney(input.price)} · ${input.method}`, area: "Financeiro" });
 }
 
@@ -1938,6 +2464,8 @@ const BACKUP_NODES = [
   "appointments",
   "transactions",
   "purchases",
+  "suppliers",
+  "supplierPrices",
   "notices",
   "bookingRequests",
   "accounts",
@@ -1957,12 +2485,21 @@ export async function exportBackup(session: Session) {
   return { exportadoEm: new Date().toISOString(), clinica: session.clinic.name, dados: Object.fromEntries(entries) };
 }
 
-/** Todos os dados de um cliente (LGPD: acesso e portabilidade): ficha, atendimentos e pacotes. */
+/**
+ * Todos os dados de um cliente (LGPD: acesso e portabilidade): ficha, atendimentos, pacotes, retornos e termos de consentimento
+ * (o texto assinado e os dados de quem assinou; a assinatura e a foto ficam de fora para o arquivo nao ficar pesado).
+ */
 export async function exportClientData(session: Session, client: WithId<Client>) {
   const byClient = async (node: string) =>
     (await get(query(ref(db(), `${session.base}/${node}`), orderByChild("clientId"), equalTo(client.id)))).val();
-  const [appointments, packages] = await Promise.all([byClient("appointments"), byClient("clientPackages")]);
-  return { exportadoEm: new Date().toISOString(), cliente: client, atendimentos: appointments, pacotes: packages };
+  const [appointments, packages, returns, consents, health] = await Promise.all([
+    byClient("appointments"),
+    byClient("clientPackages"),
+    byClient("returns").catch(() => null),
+    byClient("consents").catch(() => null),
+    get(ref(db(), `${session.base}/clientHealth/${client.id}`)).then((snap) => snap.val(), () => null),
+  ]);
+  return { exportadoEm: new Date().toISOString(), cliente: client, saude: health, atendimentos: appointments, pacotes: packages, retornos: returns, termosDeConsentimento: consents };
 }
 
 /* ------------------------------ Catalogo de uma clinica de estetica ------------------------------ */
@@ -2029,6 +2566,7 @@ export async function importCatalog(session: Session, input: CatalogImportInput)
       name: item.name,
       unit: item.unit,
       category: item.category,
+      ...(item.packLabel && item.packSize ? { packLabel: item.packLabel, packSize: item.packSize } : {}),
       quantity: input.startAtMinimum ? item.min : 0,
       minQuantity: item.min,
       cost: item.cost,
@@ -2126,6 +2664,9 @@ export async function mergeClients(session: Session, keep: WithId<Client>, drop:
     throw new Error("As duas fichas têm contas de cliente diferentes no portal. Unir faria uma delas perder o acesso.");
   }
   const byClient = (collection: string, id: string) => get(query(ref(db(), `${session.base}/${collection}`), orderByChild("clientId"), equalTo(id)));
+  // O termo assinado nunca muda (nem de dono): quem tem termos fica; a outra ficha e que se une a ela.
+  const signed = await byClient("consents", drop.id).catch(() => null);
+  if (signed?.exists()) throw new Error(`A ficha de ${drop.name} tem termo(s) de consentimento assinado(s), que não podem ser transferidos. Mantenha esta ficha e una a outra a ela.`);
   const [appointmentsSnap, packagesSnap] = await Promise.all([byClient("appointments", drop.id), byClient("clientPackages", drop.id)]);
   const appointments = (appointmentsSnap.val() ?? {}) as Record<string, Appointment>;
   const packages = (packagesSnap.val() ?? {}) as Record<string, unknown>;
@@ -2169,6 +2710,14 @@ export async function mergeClients(session: Session, keep: WithId<Client>, drop:
     data: record,
   };
   await commit(session.base, updates);
+  // Dados de saude: se a ficha que fica ainda nao tem, recebe os da repetida (so quem tem a area "saude" consegue ler e copiar).
+  // Os da ficha repetida continuam com ela na lixeira (restaurar traz tudo de volta) e saem quando ela for apagada de vez.
+  if (session.can("saude")) {
+    const [kept, dropped] = await Promise.all([get(ref(db(), `${session.base}/clientHealth/${keep.id}`)), get(ref(db(), `${session.base}/clientHealth/${dropId}`))]).catch(() => [null, null] as const);
+    if (dropped?.exists() && !kept?.exists()) {
+      await set(ref(db(), `${session.base}/clientHealth/${keep.id}`), { ...dropped.val(), updatedAt: serverTimestamp(), updatedBy: session.uid, updatedByName: session.name.slice(0, 120) }).catch(() => undefined);
+    }
+  }
   const moved = { appointments: Object.keys(appointments).length, packages: Object.keys(packages).length };
   logAudit(session, {
     action: "Uniu fichas de cliente",
@@ -2196,20 +2745,23 @@ export interface BillPaymentInput {
  * Marca a conta de um mes como paga: grava o pagamento e a despesa no Financeiro numa unica gravacao.
  * Salario vira "Salários" e as demais "Contas da empresa".
  */
-export async function payBill(session: Session, occurrence: { bill: WithId<Bill>; month: string; dueDate: string }, input: BillPaymentInput) {
+export async function payBill(session: Session, occurrence: { bill: WithId<Bill>; month: string; dueDate: string }, input: BillPaymentInput, use?: ApprovalUse) {
   const { bill, month, dueDate } = occurrence;
+  await assertMonthOpen(session, input.paidDate);
   if (input.amount <= 0) throw new Error("Informe o valor pago.");
+  requireApproval(session, input.amount, use);
   const now = Date.now();
-  const transactionId = newKey(`${session.base}/transactions`);
-  const description = bill.category === "salario" && bill.memberName ? `Salário · ${bill.memberName} (${month})` : `${bill.name} (${month})`;
+  const transactionId = use?.targetId ?? newKey(`${session.base}/transactions`);
+  const description = use?.title ?? billTitle(bill, month);
   const transaction: Transaction = {
     type: "despesa",
     category: bill.category === "salario" ? "Salários" : "Contas da empresa",
-    description: description.slice(0, 200),
+    description,
     amount: input.amount,
     date: input.paidDate,
     status: "pago",
     method: input.method,
+    ...(use ? { approvalId: use.id } : {}),
     createdBy: session.uid,
     createdAt: now,
   };
@@ -2226,18 +2778,23 @@ export async function payBill(session: Session, occurrence: { bill: WithId<Bill>
     ...(input.note?.trim() ? { note: input.note.trim().slice(0, 200) } : {}),
     transactionId,
   };
-  await update(ref(db(), session.base), { [`transactions/${transactionId}`]: transaction, [`billPayments/${billPaymentKey(bill.id, month)}`]: payment });
-  logAudit(session, { action: "Pagou conta da empresa", target: description, detail: `${formatMoney(input.amount)} em ${input.paidDate}`, area: "Financeiro", refType: "bills", refId: bill.id });
+  const updates: Updates = { [`transactions/${transactionId}`]: transaction, [`billPayments/${billPaymentKey(bill.id, month)}`]: payment };
+  if (use) spendApproval(updates, session, use.id);
+  await update(ref(db(), session.base), updates);
+  logAudit(session, { action: "Pagou conta da empresa", target: description, detail: `${formatMoney(input.amount)} em ${input.paidDate}${use?.requestedByName ? ` · pedido de ${use.requestedByName}` : ""}`, area: "Financeiro", refType: "bills", refId: bill.id });
 }
 
 /** Desfaz o pagamento de uma conta: a despesa e estornada (fica no historico) e a conta volta a "em aberto". */
-export async function undoBillPayment(session: Session, payment: WithId<BillPayment>, reason: string) {
+export async function undoBillPayment(session: Session, payment: WithId<BillPayment>, reason: string, use?: ApprovalUse) {
+  if (payment.paidDate) await assertMonthOpen(session, payment.paidDate);
   const why = reason.trim();
   if (why.length < 5) throw new Error("Informe o motivo (pelo menos 5 letras).");
+  if (payment.transactionId) requireApproval(session, payment.amount, use);
   const updates: Updates = { [`billPayments/${payment.id}`]: null };
   if (payment.transactionId) {
     updates[`transactions/${payment.transactionId}/status`] = "estornado";
-    updates[`transactions/${payment.transactionId}/reversal`] = { at: serverTimestamp(), by: session.uid, byName: session.name.slice(0, 60), reason: why.slice(0, 200) };
+    updates[`transactions/${payment.transactionId}/reversal`] = { at: serverTimestamp(), by: session.uid, byName: session.name.slice(0, 60), reason: why.slice(0, 200), ...(use ? { approvalId: use.id } : {}) };
+    if (use) spendApproval(updates, session, use.id);
   }
   await commit(session.base, updates);
   logAudit(session, { action: "Desfez pagamento de conta", target: `${payment.billId} (${payment.month})`, detail: formatMoney(payment.amount), area: "Financeiro", refType: "bills", refId: payment.billId, reason: why });
@@ -2383,7 +2940,9 @@ export async function loadIntegrityData(session: Session, range: { from: string;
   const read = (path: string, ...constraints: Parameters<typeof query>[1][]) => get(query(ref(db(), `${session.base}/${path}`), ...constraints));
   const rows = <T,>(value: unknown): WithId<T>[] => Object.entries((value ?? {}) as Record<string, T>).map(([id, item]) => ({ ...item, id }) as WithId<T>);
   const back = toISODate(new Date(Date.parse(`${range.from}T12:00:00`) - 60 * 86_400_000));
-  const [appointments, transactions, cashDays, quotes, audit] = await Promise.all([
+  const fromMs = new Date(`${range.from}T00:00:00`).getTime();
+  const toMs = new Date(`${range.to}T23:59:59.999`).getTime();
+  const [appointments, transactions, cashDays, quotes, audit, movements, products] = await Promise.all([
     read("appointments", orderByChild("date"), startAt(back), endAt(range.to)),
     read("transactions", orderByChild("date"), startAt(range.from), endAt(range.to)),
     read("cashDays", orderByKey(), startAt(range.from), endAt(`${range.to}~`)),
@@ -2392,6 +2951,9 @@ export async function loadIntegrityData(session: Session, range: { from: string;
       (items) => ({ items, available: true }),
       () => ({ items: [] as WithId<AuditEntry>[], available: false }),
     ),
+    // Estoque: com regras antigas (sem o indice) a leitura falha e so as checagens de estoque ficam de fora.
+    read("stockMovements", orderByChild("createdAt"), startAt(fromMs), endAt(toMs)).catch(() => null),
+    read("products").catch(() => null),
   ]);
   const inPeriod = (ms: number) => ms >= new Date(`${range.from}T00:00:00`).getTime() && ms <= new Date(`${range.to}T23:59:59.999`).getTime();
   return {
@@ -2401,5 +2963,639 @@ export async function loadIntegrityData(session: Session, range: { from: string;
     quotes: rows<Quote>(quotes.val()).filter((quote) => inPeriod(quote.createdAt)),
     audit: audit.items,
     auditAvailable: audit.available,
+    movements: rows<StockMovement>(movements?.val()),
+    costs: new Map(rows<Product>(products?.val()).map((product) => [product.id, product.cost] as const)),
   };
+}
+
+/* ------------------------------------ Perfil do cliente (portal) ------------------------------------ */
+
+export interface AccountProfileInput {
+  name: string;
+  phone: string;
+  birthDate: string;
+  contactPref: string;
+  address: Address;
+}
+
+/** O cliente atualiza os proprios dados (nome, celular, nascimento, endereco e como prefere ser contatado). */
+export async function saveAccountProfile(owner: { base: string; uid: string }, input: AccountProfileInput) {
+  const path = `${owner.base}/accounts/${owner.uid}`;
+  const address = filled({ ...input.address, state: input.address.state?.toUpperCase() });
+  await update(ref(db()), {
+    [`${path}/name`]: input.name.trim(),
+    [`${path}/phone`]: input.phone.trim() || null,
+    [`${path}/birthDate`]: input.birthDate || null,
+    [`${path}/contactPref`]: input.contactPref || null,
+    [`${path}/address`]: Object.keys(address).length ? address : null,
+    [`${path}/profileUpdatedAt`]: Date.now(),
+  });
+}
+
+/** Foto de perfil do cliente (JPEG pequeno em data URL) ou `null` para remover. */
+export async function setAccountPhoto(owner: { base: string; uid: string }, dataUrl: string | null) {
+  const path = `${owner.base}/accountPhotos/${owner.uid}`;
+  if (dataUrl) await set(ref(db(), path), dataUrl);
+  else await remove(ref(db(), path));
+}
+
+/** Avatar pronto (desenho) escolhido pelo cliente; `null` volta para as iniciais. */
+export async function setAccountAvatar(owner: { base: string; uid: string }, avatar: string | null) {
+  await update(ref(db()), { [`${owner.base}/accounts/${owner.uid}/avatar`]: avatar });
+}
+
+/** Conta do cliente (portal) ligada a um atendimento, se houver: diz se o cliente ja ve o horario no painel dele. */
+export async function appointmentClientUid(session: Session, appointmentId: string): Promise<string | undefined> {
+  const value = (await get(ref(db(), `${session.base}/appointments/${appointmentId}/clientUid`))).val();
+  return typeof value === "string" ? value : undefined;
+}
+
+/* ------------------------------------ Fechamento do mes e Pix ------------------------------------ */
+
+/** Erro amigavel se o mes da data estiver fechado (as regras do banco tambem recusam, mas sem explicar). */
+export async function assertMonthOpen(session: Session, date: string) {
+  const month = date.slice(0, 7);
+  if ((await get(ref(db(), `${session.base}/closedMonths/${month}`)).catch(() => null))?.exists()) {
+    throw new Error(`O mês de ${monthLabel(month)} está fechado. Peça ao administrador para reabri-lo (Financeiro) antes de lançar ou estornar nessa data.`);
+  }
+}
+
+const readMonth = async (session: Session, month: string) => {
+  const { start, end } = monthRange(month);
+  const [transactionsSnap, cashSnap] = await Promise.all([
+    get(query(ref(db(), `${session.base}/transactions`), orderByChild("date"), startAt(start), endAt(end))),
+    get(query(ref(db(), `${session.base}/cashDays`), orderByKey(), startAt(start), endAt(`${end}~`))),
+  ]);
+  const transactions = Object.entries((transactionsSnap.val() ?? {}) as Record<string, Transaction>).map(([id, item]) => ({ ...item, id }) as WithId<Transaction>);
+  const openCashDays = Object.entries((cashSnap.val() ?? {}) as Record<string, CashDay>)
+    .filter(([, day]) => !day.closedAt)
+    .map(([key]) => key.slice(0, 10));
+  return { transactions, openCashDays: [...new Set(openCashDays)].sort() };
+};
+
+/** O que ainda esta solto antes de fechar o mes: caixas abertos e lancamentos pendentes. */
+export async function monthClosingChecks(session: Session, month: string) {
+  const { transactions, openCashDays } = await readMonth(session, month);
+  return { openCashDays, pending: transactions.filter((item) => item.status === "pendente").length, count: transactions.length, summary: summarize(transactions) };
+}
+
+/** Dias de um mes ("yyyy-MM-dd"). */
+const monthDays = (month: string): string[] => {
+  const [year, number] = month.split("-").map(Number);
+  const last = new Date(year, number, 0).getDate();
+  return Array.from({ length: last }, (_, index) => `${month}-${String(index + 1).padStart(2, "0")}`);
+};
+
+/**
+ * Um marcador por dia de cada mes fechado (closedDays/yyyy-MM-dd). As regras do banco nao conseguem recortar "yyyy-MM" de uma
+ * data, entao consultam o proprio dia do lancamento.
+ */
+const dayMarkers = (month: string, value: true | null): Record<string, true | null> => Object.fromEntries(monthDays(month).map((day) => [`closedDays/${day}`, value]));
+
+/** Meses fechados antes dos marcadores por dia existirem: o administrador completa sozinho (ao abrir o fechamento do mes). */
+export async function syncClosedDays(session: Session, months: string[]) {
+  if (!session.canRelease || months.length === 0) return;
+  const snap = await get(ref(db(), `${session.base}/closedDays`));
+  const have = new Set(Object.keys((snap.val() ?? {}) as Record<string, true>));
+  const missing = months.flatMap(monthDays).filter((day) => !have.has(day));
+  if (missing.length === 0) return;
+  await update(ref(db(), session.base), Object.fromEntries(missing.map((day) => [`closedDays/${day}`, true])));
+}
+
+/**
+ * Fecha um mes que ja terminou (so o administrador): grava o resumo e a impressao digital do livro-caixa. Depois disso o banco
+ * recusa lancar ou estornar com data desse mes ate ele ser reaberto.
+ */
+export async function closeMonth(session: Session, month: string, note?: string) {
+  if (!session.canRelease) throw new Error("Só o administrador fecha o mês.");
+  if (month >= toISODate(new Date()).slice(0, 7)) throw new Error("Só dá para fechar um mês que já terminou.");
+  const { transactions } = await readMonth(session, month);
+  const totals = summarize(transactions);
+  const digest = await ledgerDigest(transactions);
+  await update(ref(db(), session.base), {
+    [`closedMonths/${month}`]: {
+      at: serverTimestamp(),
+      by: session.uid,
+      byName: session.name.slice(0, 60),
+      ...(note?.trim() ? { note: note.trim().slice(0, 300) } : {}),
+      summary: { income: totals.income, expense: totals.expense, fees: totals.fees, profit: totals.profit, count: transactions.length, digest },
+    },
+    ...dayMarkers(month, true),
+  });
+  logAudit(session, {
+    action: "Fechou o mês",
+    target: monthLabel(month),
+    detail: `receitas ${formatMoney(totals.income)} · despesas ${formatMoney(totals.expense)} · resultado ${formatMoney(totals.profit)} · ${transactions.length} lançamento(s)`,
+    area: "Financeiro",
+    refType: "closedMonths",
+    refId: month,
+    ...(note?.trim() ? { reason: note.trim() } : {}),
+  });
+}
+
+/** Reabre um mes fechado (so o administrador, com o motivo). Fica na auditoria. */
+export async function reopenMonth(session: Session, month: string, reason: string) {
+  if (!session.canRelease) throw new Error("Só o administrador reabre o mês.");
+  if (reason.trim().length < 5) throw new Error("Informe o motivo (pelo menos 5 letras).");
+  await update(ref(db(), session.base), { [`closedMonths/${month}`]: null, ...dayMarkers(month, null) });
+  logAudit(session, { action: "Reabriu o mês", target: monthLabel(month), area: "Financeiro", refType: "closedMonths", refId: month, reason: reason.trim() });
+}
+
+/** Confere se os lancamentos de um mes fechado continuam iguais aos do fechamento. */
+export async function verifyClosedMonth(session: Session, month: string, closed: ClosedMonth): Promise<{ ok: boolean; count: number; expectedCount: number }> {
+  const { transactions } = await readMonth(session, month);
+  const digest = await ledgerDigest(transactions);
+  return { ok: digest === closed.summary.digest && transactions.length === closed.summary.count, count: transactions.length, expectedCount: closed.summary.count };
+}
+
+/**
+ * Avisa que a chave Pix da clinica mudou: auditoria (com a chave mascarada) e sino para os outros administradores.
+ * Trocar a chave desvia todos os sinais e pagamentos por Pix, entao ninguem pode ficar sem saber.
+ */
+export async function announcePixChange(
+  session: Session,
+  before: { pixKey?: string; pixName?: string; pixCity?: string },
+  after: { pixKey?: string; pixName?: string; pixCity?: string },
+  otherAdminIds: string[],
+) {
+  const was = maskKey(before.pixKey) || "(vazia)";
+  const now = maskKey(after.pixKey) || "(vazia)";
+  const detail = [
+    `chave de ${was} para ${now}`,
+    (before.pixName ?? "") !== (after.pixName ?? "") ? "nome do recebedor alterado" : "",
+    (before.pixCity ?? "") !== (after.pixCity ?? "") ? "cidade alterada" : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  logAudit(session, { action: "Alterou a chave Pix", target: now, detail, area: "Financeiro", refType: "info", refId: "pix" });
+  await notify(session, otherAdminIds, {
+    title: "Chave Pix alterada",
+    body: `${session.name} alterou a chave Pix da clínica (${was} → ${now}). Se não foi combinado, troque a senha e confira em Acessos.`,
+    type: "pagamento",
+    href: "/auditoria",
+  }).catch(() => undefined);
+}
+
+/* ------------------------------------- Aprovacao em dupla ------------------------------------- */
+
+/** Pedido aprovado que autoriza UMA operacao acima do limite: a operacao grava o `approvalId` e gasta o pedido na mesma gravacao. */
+export interface ApprovalUse {
+  id: string;
+  /** Id do lancamento (ou movimento) que o pedido autorizou; a operacao usa exatamente este id. */
+  targetId: string;
+  /** Descricao aprovada: e a descricao do lancamento (as regras do banco conferem). */
+  title: string;
+  requestedByName?: string;
+}
+
+/** Acima do limite so com pedido aprovado (quem ve a mensagem tentou pular o pedido; as regras do banco recusariam do mesmo jeito). */
+function requireApproval(session: Session, amount: number, use?: ApprovalUse) {
+  if (use || !approvalNeeded(session.clinic.approvalLimit, session.role, amount)) return;
+  throw new Error(`Esta operação passa de ${formatMoney(session.clinic.approvalLimit ?? 0)} e precisa da aprovação do administrador. Faça o pedido e conclua em Aprovações.`);
+}
+
+function spendApproval(updates: Updates, session: Session, id: string) {
+  updates[`approvals/${id}/status`] = "usado";
+  updates[`approvals/${id}/usedAt`] = serverTimestamp();
+  updates[`approvals/${id}/usedBy`] = session.uid;
+}
+
+/** Descricao do lancamento de uma conta da empresa paga (igual no pedido e na gravacao). */
+export function billTitle(bill: Pick<Bill, "name" | "category" | "memberName">, month: string): string {
+  const text = bill.category === "salario" && bill.memberName ? `Salário · ${bill.memberName} (${month})` : `${bill.name} (${month})`;
+  return text.slice(0, 200);
+}
+
+/** Descricao da despesa de uma compra recebida (igual no pedido e na gravacao). */
+export function purchaseTitle(purchase: Pick<Purchase, "items">): string {
+  return purchase.items.map((item) => `${item.quantity}x ${item.name}`).join(", ").slice(0, 500);
+}
+
+/**
+ * Lancamento manual do Financeiro. Despesa paga acima do limite so com pedido aprovado: o pedido define o id e a descricao.
+ */
+export async function recordTransaction(session: Session, input: Omit<Transaction, "createdBy" | "createdAt">, use?: ApprovalUse): Promise<string> {
+  await assertMonthOpen(session, input.date);
+  if (input.type === "despesa" && input.status === "pago") requireApproval(session, input.amount, use);
+  const id = use?.targetId ?? newKey(`${session.base}/transactions`);
+  const transaction = compact<Transaction>({ ...input, description: use?.title ?? input.description, ...(use ? { approvalId: use.id } : {}), createdBy: session.uid, createdAt: Date.now() });
+  const updates: Updates = { [`transactions/${id}`]: transaction };
+  if (use) spendApproval(updates, session, use.id);
+  await commit(session.base, updates);
+  logAudit(session, {
+    action: "Cadastrou lançamento financeiro",
+    target: transaction.description || transaction.category,
+    detail: `${formatMoney(transaction.amount)} · ${transaction.type}${use?.requestedByName ? ` · pedido de ${use.requestedByName}` : ""}`,
+    area: "Financeiro",
+    refType: "transactions",
+    refId: id,
+  });
+  return id;
+}
+
+/** Quita um lancamento "a pagar/a receber". Despesa acima do limite so com pedido aprovado. */
+export async function settleTransaction(session: Session, transaction: WithId<Transaction>, use?: ApprovalUse) {
+  await assertMonthOpen(session, transaction.date);
+  if (transaction.status !== "pendente") throw new Error("Este lançamento não está pendente.");
+  if (transaction.type === "despesa") requireApproval(session, transaction.amount, use);
+  const updates: Updates = { [`transactions/${transaction.id}/status`]: "pago", ...(use ? { [`transactions/${transaction.id}/approvalId`]: use.id } : {}) };
+  if (use) spendApproval(updates, session, use.id);
+  await commit(session.base, updates);
+  logAudit(session, {
+    action: "Quitou lançamento financeiro",
+    target: transaction.description || transaction.category,
+    detail: `${formatMoney(transaction.amount)} · ${transaction.type}${use?.requestedByName ? ` · pedido de ${use.requestedByName}` : ""}`,
+    area: "Financeiro",
+    refType: "transactions",
+    refId: transaction.id,
+  });
+}
+
+export interface ApprovalRequest {
+  type: ApprovalType;
+  amount: number;
+  title: string;
+  reason?: string;
+  /** Estorno: id do lancamento. Despesa e sangria: omitido (o sistema reserva o id do lancamento/movimento que sera criado). */
+  targetId?: string;
+  payload?: Record<string, string | number | boolean | undefined>;
+}
+
+/** Pede a aprovacao do administrador. Devolve o id do pedido. */
+export async function requestApproval(session: Session, input: ApprovalRequest, approverIds: string[]): Promise<string> {
+  if (input.amount <= 0) throw new Error("Informe o valor.");
+  const targetId =
+    input.targetId ??
+    (input.type === "despesa"
+      ? newKey(`${session.base}/transactions`)
+      : input.type === "sangria"
+        ? newKey(`${session.base}/cashDays/${cashDayKey(String(input.payload?.date ?? ""), session.uid)}/movements`)
+        : "");
+  if (!targetId) throw new Error("Pedido sem o registro a que se refere.");
+  const id = newKey(`${session.base}/approvals`);
+  const payload = Object.fromEntries(
+    Object.entries(input.payload ?? {})
+      .filter(([, value]) => value !== undefined && value !== "")
+      .map(([key, value]) => [key, typeof value === "string" ? value.slice(0, 300) : value]),
+  );
+  const approval = {
+    type: input.type,
+    amount: input.amount,
+    title: input.title.trim().slice(0, 500),
+    ...(input.reason?.trim() ? { reason: input.reason.trim().slice(0, 200) } : {}),
+    targetId,
+    ...(Object.keys(payload).length ? { payload } : {}),
+    requestedBy: session.uid,
+    requestedByName: session.name.slice(0, 60),
+    requestedAt: serverTimestamp(),
+    status: "pendente",
+  };
+  await set(ref(db(), `${session.base}/approvals/${id}`), approval);
+  logAudit(session, { action: "Pediu aprovação", target: approval.title, detail: `${APPROVAL_LABEL[input.type]} de ${formatMoney(input.amount)}`, area: "Financeiro", refType: "approvals", refId: id });
+  await notify(session, approverIds, {
+    title: "Pedido de aprovação",
+    body: `${session.name} pediu: ${approval.title} (${formatMoney(input.amount)}).`,
+    type: "aprovacao",
+    href: "/aprovacoes",
+  });
+  return id;
+}
+
+/** O administrador aprova (com um adendo, se quiser) ou recusa o pedido de outra pessoa. Recusar exige o motivo. */
+export async function decideApproval(session: Session, approval: WithId<Approval>, approve: boolean, note?: string) {
+  if (!session.canRelease) throw new Error("Só o administrador aprova ou recusa pedidos.");
+  if (approval.requestedBy === session.uid) throw new Error("O administrador não decide o próprio pedido.");
+  const why = note?.trim() ?? "";
+  if (!approve && why.length < 3) throw new Error("Explique por que está recusando (pelo menos 3 letras).");
+  await update(ref(db(), `${session.base}/approvals/${approval.id}`), {
+    status: approve ? "aprovado" : "recusado",
+    decidedBy: session.uid,
+    decidedByName: session.name.slice(0, 60),
+    decidedAt: serverTimestamp(),
+    ...(why ? { decisionNote: why.slice(0, 200) } : {}),
+  });
+  logAudit(session, {
+    action: approve ? "Aprovou pedido" : "Recusou pedido",
+    target: approval.title,
+    detail: `${APPROVAL_LABEL[approval.type]} de ${formatMoney(approval.amount)} · pedido de ${approval.requestedByName}${why ? ` · ${approve ? "adendo" : "motivo"}: ${why}` : ""}`,
+    area: "Financeiro",
+    refType: "approvals",
+    refId: approval.id,
+  });
+  await notify(session, [approval.requestedBy], {
+    title: approve ? "Pedido aprovado" : "Pedido recusado",
+    body: approve
+      ? `${approval.title}: aprovado por ${session.name}${why ? ` (“${why.slice(0, 80)}”)` : ""}. Conclua em Aprovações (vale por 48 horas).`
+      : `${approval.title}: recusado por ${session.name}. Motivo: ${why}`,
+    type: "aprovacao",
+    href: "/aprovacoes",
+  });
+}
+
+export async function cancelApproval(session: Session, approval: WithId<Approval>) {
+  await update(ref(db(), `${session.base}/approvals/${approval.id}`), { status: "cancelado" });
+  logAudit(session, { action: "Cancelou pedido de aprovação", target: approval.title, area: "Financeiro", refType: "approvals", refId: approval.id });
+}
+
+async function readRecord<T extends object>(session: Session, path: string): Promise<WithId<T>> {
+  const snap = await get(ref(db(), `${session.base}/${path}`));
+  if (!snap.exists()) throw new Error("O registro deste pedido não existe mais.");
+  return { ...(snap.val() as T), id: snap.key as string };
+}
+
+/** Conclui a operacao de um pedido aprovado (estorno, pagamento ou sangria), gastando o pedido na mesma gravacao. */
+export async function executeApproval(session: Session, approval: WithId<Approval>) {
+  const use: ApprovalUse = { id: approval.id, targetId: approval.targetId, title: approval.title, requestedByName: approval.requestedBy === session.uid ? undefined : approval.requestedByName };
+  const payload = approval.payload ?? {};
+  const text = (key: string) => (typeof payload[key] === "string" ? (payload[key] as string) : "");
+  if (approval.type === "estorno") {
+    if (text("via") === "conta") await undoBillPayment(session, await readRecord<BillPayment>(session, `billPayments/${text("billPaymentId")}`), approval.reason ?? "", use);
+    else await reverseTransaction(session, await readRecord<Transaction>(session, `transactions/${approval.targetId}`), approval.reason ?? "", use);
+  } else if (approval.type === "sangria") {
+    await addCashMovement(session, text("date"), { type: "sangria", amount: approval.amount, reason: approval.reason ?? "" }, use);
+  } else if (text("kind") === "conta") {
+    const bill = await readRecord<Bill>(session, `bills/${text("billId")}`);
+    await payBill(session, { bill, month: text("month"), dueDate: text("dueDate") }, { amount: approval.amount, paidDate: text("paidDate"), method: text("method") as PaymentMethod, note: text("note") }, use);
+  } else if (text("kind") === "lancamento") {
+    await recordTransaction(
+      session,
+      { type: "despesa", category: text("category") || "Outras despesas", description: approval.title, amount: approval.amount, date: text("date"), status: "pago", ...(text("method") ? { method: text("method") as PaymentMethod } : {}) },
+      use,
+    );
+  } else if (text("kind") === "quitar") {
+    await settleTransaction(session, await readRecord<Transaction>(session, `transactions/${approval.targetId}`), use);
+  } else if (text("kind") === "compra") {
+    await receivePurchase(session, await readRecord<Purchase>(session, `purchases/${text("purchaseId")}`), use);
+  } else {
+    throw new Error("Este pedido não tem as instruções para ser concluído.");
+  }
+  if (approval.requestedBy !== session.uid) {
+    await notify(session, [approval.requestedBy], { title: "Pedido concluído", body: `${approval.title} foi concluído por ${session.name}.`, type: "aprovacao", href: "/aprovacoes" });
+  }
+}
+
+/**
+ * Registra (auditoria + aviso aos outros administradores) uma mudanca nas configuracoes de seguranca: limite de aprovacao,
+ * bloqueio por inatividade e exigencia de verificacao em duas etapas. Enfraquecer a protecao vira alerta alto em Integridade.
+ */
+export async function announceSecurityChange(session: Session, before: SecuritySettingsValues, after: SecuritySettingsValues, otherAdminIds: string[]) {
+  const { lines, weaker } = describeSecurityChange(before, after, { money: formatMoney, idleLimit: idleLimitMinutes, idleLabel });
+  if (lines.length === 0) return;
+  logAudit(session, {
+    action: weaker ? "Enfraqueceu a segurança do acesso" : "Alterou a segurança do acesso",
+    target: "Configurações de segurança",
+    detail: lines.join("; "),
+    area: "Configurações",
+    refType: "info",
+    refId: "security",
+  });
+  await notify(session, otherAdminIds, {
+    title: weaker ? "Segurança enfraquecida" : "Segurança alterada",
+    body: `${session.name}: ${lines.join("; ")}.`,
+    type: "aprovacao",
+    href: "/auditoria",
+  });
+}
+
+/** Grava as configuracoes de seguranca (so o administrador; as regras do banco conferem) e registra a mudanca. */
+export async function saveSecuritySettings(session: Session, before: SecuritySettingsValues, after: Required<SecuritySettingsValues>, otherAdminIds: string[]) {
+  await update(ref(db(), `${session.base}/info`), { approvalLimit: after.approvalLimit, idleMinutes: after.idleMinutes, require2fa: after.require2fa });
+  await announceSecurityChange(session, before, after, otherAdminIds);
+}
+
+/* ------------------------------- Ficha do funcionario (equipe + salario) ------------------------------- */
+
+export interface MemberSheet {
+  member: WithId<Member>;
+  /** Campos do cadastro que mudaram (null apaga o campo). */
+  fields: Record<string, string | number | boolean | null>;
+  /** Salario e pagamento da pessoa; ausente = nao mexe. */
+  salary?: { input: SalaryInput; bills: WithId<Bill>[] };
+}
+
+/**
+ * Ficha do funcionario (so o administrador): dados do cadastro e salario/pagamento numa unica gravacao. O salario fica na conta
+ * "Salario" da pessoa (Contas da empresa), que so a gestao le; a auditoria guarda o que mudou, sem os dados bancarios.
+ */
+export async function saveMemberSheet(session: Session, sheet: MemberSheet): Promise<{ salary: "criado" | "alterado" | "encerrado" | "igual" | null }> {
+  if (!session.canRelease) throw new Error("Só o administrador edita a ficha da equipe.");
+  const { member } = sheet;
+  const updates: Updates = {};
+  for (const [key, value] of Object.entries(sheet.fields)) updates[`members/${member.id}/${key}`] = value;
+
+  let salary: "criado" | "alterado" | "encerrado" | "igual" | null = null;
+  let salaryDetail = "";
+  if (sheet.salary) {
+    const existing = findSalaryBill(sheet.salary.bills, member.id);
+    const name = typeof sheet.fields.name === "string" ? sheet.fields.name : member.name;
+    const change = salaryChange({ member: { id: member.id, name }, input: sheet.salary.input, existing, today: toISODate(new Date()), by: session.uid, now: Date.now() });
+    salary = change.kind;
+    if (change.kind !== "igual") {
+      if (change.id === null) updates[`bills/${newKey(`${session.base}/bills`)}`] = change.data;
+      else for (const [key, value] of Object.entries(change.data)) updates[`bills/${change.id}/${key}`] = value;
+      const input = sheet.salary.input;
+      const parts: string[] = [];
+      if (change.kind === "criado") parts.push(`${formatMoney(input.amount)} por mês, dia ${input.dueDay}`);
+      else if (change.kind === "encerrado") parts.push(`era ${formatMoney(existing?.amount ?? 0)} por mês`);
+      else {
+        if ("amount" in change.data) parts.push(`${formatMoney(existing?.amount ?? 0)} → ${formatMoney(input.amount)}`);
+        if ("dueDay" in change.data) parts.push(`dia ${existing?.dueDay ?? "?"} → ${input.dueDay}`);
+        if ("payMethod" in change.data || "payInfo" in change.data) parts.push("forma e dados de pagamento atualizados");
+      }
+      salaryDetail = parts.join(" · ");
+    }
+  }
+
+  if (Object.keys(updates).length === 0) return { salary };
+  await update(ref(db(), session.base), updates);
+  if (Object.keys(sheet.fields).length) {
+    logAudit(session, { action: "Alterou a equipe", target: member.name, detail: Object.entries(sheet.fields).map(([key, value]) => `${key}=${String(value)}`).join(", "), area: "Equipe", refType: "members", refId: member.id });
+  }
+  if (salary && salary !== "igual") {
+    logAudit(session, {
+      action: salary === "criado" ? "Definiu o salário" : salary === "encerrado" ? "Encerrou o salário" : "Alterou o salário",
+      target: member.name,
+      detail: salaryDetail,
+      area: "Equipe",
+      refType: "bills",
+      refId: member.id,
+    });
+  }
+  return { salary };
+}
+
+/* ------------------------------------------------ Retornos ------------------------------------------------ */
+
+/** Acrescenta uma linha ao historico do retorno (o historico so cresce: as regras do banco recusam reescrever ou apagar). */
+function returnEvent(updates: Updates, session: Session, returnId: string, kind: ReturnEventKind, extra: { note?: string; date?: string } = {}) {
+  const key = newKey(`${session.base}/returns/${returnId}/events`);
+  updates[`returns/${returnId}/events/${key}`] = {
+    at: serverTimestamp(),
+    by: session.uid,
+    byName: session.name.slice(0, 60),
+    kind,
+    ...(extra.note?.trim() ? { note: extra.note.trim().slice(0, 400) } : {}),
+    ...(extra.date ? { date: extra.date } : {}),
+  };
+}
+
+/** Registra um contato com o cliente, remarca a data do retorno e/ou prorroga o prazo limite, sempre com a observacao. */
+export async function contactReturn(session: Session, ret: WithId<ClientReturn>, input: ReturnContactInput) {
+  if (ret.status !== "pendente") throw new Error("Só dá para remarcar um retorno que ainda não está agendado. Para um retorno agendado, remarque ou cancele o atendimento na agenda.");
+  const plan = planReturnContact(ret, input, toISODate(new Date()));
+  if (plan.error) throw new Error(plan.error);
+  const updates: Updates = {};
+  for (const [key, value] of Object.entries(plan.patch)) updates[`returns/${ret.id}/${key}`] = value;
+  for (const event of plan.events) returnEvent(updates, session, ret.id, event.kind, event);
+  await update(ref(db(), session.base), updates);
+  logAudit(session, {
+    action: plan.patch.dueDate || plan.patch.limitDate ? "Remarcou retorno" : "Registrou contato de retorno",
+    target: `${ret.clientName} · ${ret.procedureName}`,
+    detail: `${plan.patch.dueDate ? `nova data ${plan.patch.dueDate.split("-").reverse().join("/")} · ` : ""}${plan.patch.limitDate ? `prazo até ${plan.patch.limitDate.split("-").reverse().join("/")} · ` : ""}${input.note.trim().slice(0, 150)}`,
+    area: "Retornos",
+    refType: "returns",
+    refId: ret.id,
+  });
+}
+
+/** Encerra um retorno que nao foi agendado: "realizado" (a pessoa voltou sem marcar) ou "cancelado" (nao vai voltar), com a observacao. */
+export async function finishReturn(session: Session, ret: WithId<ClientReturn>, kind: "realizado" | "cancelado", note?: string) {
+  if (ret.status !== "pendente") throw new Error("Este retorno já está agendado ou encerrado. Use a agenda para o atendimento de retorno.");
+  const why = note?.trim() ?? "";
+  if (kind === "cancelado" && why.length < 3) throw new Error("Explique por que o retorno não será feito (pelo menos 3 letras).");
+  const updates: Updates = { [`returns/${ret.id}/status`]: kind };
+  returnEvent(updates, session, ret.id, kind, { note: why });
+  await update(ref(db(), session.base), updates);
+  logAudit(session, {
+    action: kind === "realizado" ? "Concluiu retorno" : "Cancelou retorno",
+    target: `${ret.clientName} · ${ret.procedureName}`,
+    detail: why.slice(0, 200),
+    area: "Retornos",
+    refType: "returns",
+    refId: ret.id,
+  });
+}
+
+/* ------------------------------------------ Termo de consentimento ------------------------------------------ */
+
+export interface ConsentInput {
+  client: { id: string; name: string };
+  procedure?: { id: string; name: string };
+  /** Nome mostrado no termo e na lista (o do procedimento, ou um texto livre). */
+  procedureName: string;
+  appointmentId?: string;
+  /** Texto final ja preenchido (o que a pessoa leu). */
+  text: string;
+  signerRole: ConsentSigner;
+  signerName: string;
+  signerDocument?: string;
+  imageConsent: boolean;
+  files: ConsentFiles;
+}
+
+/**
+ * Grava o termo assinado (texto, quem assinou, assinatura desenhada e foto opcional) numa unica gravacao, com a hora do servidor
+ * e a impressao digital SHA-256. Depois disso nada se edita: so o administrador revoga.
+ */
+export async function signConsent(session: Session, input: ConsentInput): Promise<string> {
+  const signerName = input.signerName.trim();
+  const document = cpfDigits(input.signerDocument ?? "");
+  if (signerName.length < 2) throw new Error("Informe o nome de quem está assinando.");
+  if (document && !isValidCpf(document)) throw new Error("O CPF informado não é válido. Confira os números ou deixe em branco.");
+  if (input.text.length < 200) throw new Error("O texto do termo está vazio ou curto demais.");
+  if (!input.files.signature.startsWith("data:image/png;base64,")) throw new Error("Faça a assinatura no quadro antes de salvar.");
+  if (input.files.signature.length > 150_000) throw new Error("A assinatura ficou grande demais. Limpe o quadro e assine de novo.");
+  if (input.files.photo && input.files.photo.length > 700_000) throw new Error("A foto ficou grande demais. Tire outra ou escolha uma menor.");
+  const id = newKey(`${session.base}/consents`);
+  const clientTime = Date.now();
+  const base = {
+    clientId: input.client.id,
+    clientName: input.client.name.slice(0, 120),
+    procedureName: input.procedureName.slice(0, 120),
+    ...(input.appointmentId ? { appointmentId: input.appointmentId } : {}),
+    text: input.text,
+    signerRole: input.signerRole,
+    signerName: signerName.slice(0, 120),
+    ...(document ? { signerDocument: document } : {}),
+    imageConsent: input.imageConsent,
+    clientTime,
+  };
+  const digest = await consentDigest(base, input.files, sha256Hex);
+  const record = {
+    ...base,
+    ...(input.procedure ? { procedureId: input.procedure.id } : {}),
+    hasPhoto: !!input.files.photo,
+    signedAt: serverTimestamp(),
+    collectedBy: session.uid,
+    collectedByName: session.name.slice(0, 120),
+    device: deviceSummary(navigator.userAgent, Intl.DateTimeFormat().resolvedOptions().timeZone),
+    digest,
+  };
+  try {
+    await update(ref(db(), session.base), {
+      [`consents/${id}`]: record,
+      [`consentFiles/${id}`]: { signature: input.files.signature, ...(input.files.photo ? { photo: input.files.photo } : {}) },
+    });
+  } catch (error) {
+    if (/permission[_ ]denied/i.test(String((error as Error).message))) {
+      throw new Error("Não foi possível salvar o termo. Confira se a data e a hora do aparelho estão certas e se o administrador já publicou as regras do banco de dados (database.rules.json).");
+    }
+    throw error;
+  }
+  logAudit(session, {
+    action: "Colheu termo de consentimento",
+    target: `${input.client.name} · ${input.procedureName}`,
+    detail: `${input.signerRole === "responsavel" ? "responsável legal " : ""}${signerName}${input.files.photo ? " · com foto" : ""}`,
+    area: "Clientes",
+    refType: "consents",
+    refId: id,
+  });
+  return id;
+}
+
+/** O administrador revoga um termo (ex.: o cliente desistiu antes do procedimento). O termo continua guardado, marcado como revogado. */
+export async function revokeConsent(session: Session, consent: WithId<Consent>, reason: string) {
+  if (!session.canRelease) throw new Error("Só o administrador revoga um termo.");
+  const why = reason.trim();
+  if (why.length < 5) throw new Error("Explique o motivo (pelo menos 5 letras).");
+  await update(ref(db(), `${session.base}/consents/${consent.id}/revoked`), { at: serverTimestamp(), by: session.uid, byName: session.name.slice(0, 120), reason: why.slice(0, 300) });
+  logAudit(session, { action: "Revogou termo de consentimento", target: `${consent.clientName} · ${consent.procedureName}`, detail: why.slice(0, 200), area: "Clientes", refType: "consents", refId: consent.id, reason: why.slice(0, 200) });
+}
+
+/** Salva (ou, com `null`, volta ao modelo padrao) o texto do termo de consentimento da clinica. So o administrador. */
+export async function saveConsentTemplate(session: Session, template: string | null) {
+  if (!session.canRelease) throw new Error("Só o administrador altera o modelo do termo.");
+  const text = template?.trim() ?? "";
+  if (template !== null && text.length < 200) throw new Error("O modelo do termo está curto demais (mínimo 200 letras).");
+  if (text.length > 12_000) throw new Error("O modelo do termo passou de 12.000 letras.");
+  await update(ref(db(), `${session.base}/info`), { consentTemplate: template === null ? null : text });
+  logAudit(session, { action: template === null ? "Voltou ao modelo padrão do termo" : "Alterou o modelo do termo de consentimento", target: "Configurações", detail: template === null ? "" : `${text.length} letras`, area: "Configurações", refType: "info", refId: "consentTemplate" });
+}
+
+/* ------------------------------------------ Permissoes por funcao ------------------------------------------ */
+
+/**
+ * Grava o que cada funcao pode acessar (so o administrador; as regras do banco conferem). Fica na auditoria, com o que foi ligado e
+ * desligado em cada funcao, e os outros administradores sao avisados.
+ */
+export async function savePermissions(session: Session, before: Permissions | null, after: Permissions, otherAdminIds: string[]) {
+  if (!session.canRelease) throw new Error("Só o administrador altera as permissões.");
+  const next = normalizePermissions(after);
+  const lines = describePermissionChange(before, next);
+  if (lines.length === 0) return;
+  await set(ref(db(), `${session.base}/permissions`), Object.keys(next).length ? next : null);
+  logAudit(session, { action: "Alterou as permissões por função", target: "Configurações", detail: lines.join(" · ").slice(0, 500), area: "Configurações", refType: "permissions", refId: "permissions" });
+  await notify(session, otherAdminIds, { title: "Permissões alteradas", body: `${session.name}: ${lines.join(" · ")}`.slice(0, 220), type: "aprovacao", href: "/configuracoes" }).catch(() => undefined);
+}
+
+/* ------------------------------------- Dados de saude do cliente ------------------------------------- */
+
+/**
+ * Grava a anamnese do cliente (alergias, medicamentos, condicoes...). Dado sensivel (LGPD): so quem o administrador liberou na area
+ * "saude" (as regras do banco conferem). A auditoria registra quem e quando, nunca o conteudo.
+ */
+export async function saveClientHealth(session: Session, client: { id: string; name: string }, values: HealthValues) {
+  if (!session.can("saude")) throw new Error("Você não tem acesso aos dados de saúde dos clientes.");
+  await set(ref(db(), `${session.base}/clientHealth/${client.id}`), { ...healthToRecord(values), updatedAt: serverTimestamp(), updatedBy: session.uid, updatedByName: session.name.slice(0, 120) });
+  logAudit(session, { action: "Atualizou dados de saúde do cliente", target: client.name, detail: "o conteúdo não é registrado na auditoria (dado sensível)", area: "Clientes", refType: "clientHealth", refId: client.id });
 }

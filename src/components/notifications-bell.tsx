@@ -1,6 +1,6 @@
 "use client";
 
-import { Bell, BellRing, CalendarDays, ClipboardCheck, CreditCard, Megaphone, Package, ShoppingCart } from "lucide-react";
+import { Bell, BellRing, CalendarDays, ClipboardCheck, CreditCard, Megaphone, Package, ShieldCheck, ShoppingCart } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -22,6 +22,7 @@ const ICONS: Record<NotificationType, typeof Bell> = {
   estoque: Package,
   pendencia: ClipboardCheck,
   pagamento: CreditCard,
+  aprovacao: ShieldCheck,
 };
 
 /** Mostra a notificacao do sistema (fora da aba) quando o usuario autorizou. */
@@ -83,8 +84,8 @@ export function NotificationsBell() {
           )}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-80 gap-0 p-0">
-        <div className="flex items-center justify-between border-b px-3 py-2">
+      <PopoverContent align="end" collisionPadding={8} className="w-80 max-w-[calc(100vw-1rem)] gap-0 p-0">
+        <div className="flex items-center justify-between gap-2 border-b px-3 py-2">
           <p className="font-medium">Notificações</p>
           {unread.length > 0 && (
             <Button variant="link" size="xs" onClick={markAllRead}>

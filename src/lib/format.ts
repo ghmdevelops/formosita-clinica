@@ -84,6 +84,16 @@ export function downloadJson(filename: string, data: unknown): void {
   URL.revokeObjectURL(url);
 }
 
+/** Baixa um texto como arquivo (ex.: calendario .ics). */
+export function downloadFile(filename: string, mime: string, content: string): void {
+  const url = URL.createObjectURL(new Blob([content], { type: mime }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
 /** Mascara de telefone brasileiro enquanto digita: "(11) 98183-5197" ou "(11) 3456-7890". Numeros com "+" ficam como estao. */
 export function formatPhone(value: string): string {
   const raw = value.trim();

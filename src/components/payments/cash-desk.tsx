@@ -3,6 +3,7 @@
 import { ArrowDownToLine, ArrowUpFromLine, Landmark, Lock, LockOpen, RotateCcw, ScanSearch } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { ApprovalNotice, ASKED_MESSAGE, useAskApproval } from "@/components/approvals/ask-approval";
 import { useSession } from "@/components/auth-provider";
 import { Hint } from "@/components/hint";
 import { Field, LoadingBlock, MoneyInput, Spinner, SubmitButton } from "@/components/shared";
@@ -10,8 +11,10 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useApprovals } from "@/hooks/use-approvals";
 import { useValue } from "@/hooks/use-realtime";
-import { addCashMovement, cashDayKey, closeCashDay, openCashDay } from "@/lib/actions";
+import { addCashMovement, cashDayKey, closeCashDay, executeApproval, openCashDay } from "@/lib/actions";
+import { approvalStatusText } from "@/lib/approvals";
 import { cashDifference, cashMovementTotals, expectedCash as computeExpected } from "@/lib/cash";
 import { errorMessage } from "@/lib/firebase";
 import { formatDateTime, formatMoney, todayISO } from "@/lib/format";
@@ -34,6 +37,11 @@ export function CashDesk({ received }: { received: WithId<Transaction>[] }) {
   const [notes, setNotes] = useState("");
   const [move, setMove] = useState<{ type: "sangria" | "suprimento"; amount: number; reason: string }>({ type: "sangria", amount: 0, reason: "" });
   const [pending, setPending] = useState(false);
+  // Sangria acima do limite de aprovacao: vira pedido; depois de aprovado, quem pediu registra aqui mesmo.
+  const { needs, ask } = useAskApproval();
+  const approvals = useApprovals();
+  const sangrias = [...approvals.groups.toRun, ...approvals.groups.mine].filter((item) => item.type === "sangria" && item.payload?.date === today);
+  const mustAsk = move.type === "sangria" && needs(move.amount);
 
   const todays = received.filter((item) => item.type === "receita" && item.status === "pago" && item.date === today);
   const byMethod = (method: PaymentMethod) => todays.filter((item) => item.method === method).reduce((sum, item) => sum + item.amount, 0);
@@ -94,13 +102,13 @@ export function CashDesk({ received }: { received: WithId<Transaction>[] }) {
             </p>
             <div className="grid gap-2 sm:grid-cols-2">
               {(Object.keys(PAYMENT_LABEL) as PaymentMethod[]).map((method) => (
-                <div key={method} className="flex items-center justify-between rounded-lg border px-3 py-2 text-sm">
+                <div key={method} className="flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-sm">
                   <span>{PAYMENT_LABEL[method]}</span>
                   <span className="font-semibold tabular-nums">{formatMoney(byMethod(method))}</span>
                 </div>
               ))}
             </div>
-            <div className="flex items-center justify-between rounded-lg bg-muted/60 px-3 py-2 text-sm">
+            <div className="flex items-center justify-between gap-2 rounded-lg bg-muted/60 px-3 py-2 text-sm">
               <span>Total recebido hoje</span>
               <span className="font-semibold tabular-nums">{formatMoney(total)}</span>
             </div>
@@ -120,7 +128,7 @@ export function CashDesk({ received }: { received: WithId<Transaction>[] }) {
                   {movements.map((item) => (
                     <li key={item.id} className="flex items-center gap-2">
                       {item.type === "sangria" ? <ArrowUpFromLine className="size-4 text-destructive" /> : <ArrowDownToLine className="size-4 text-success" />}
-                      <span className="min-w-0 flex-1 truncate">
+                      <span className="min-w-0 flex-1 break-words sm:truncate">
                         {item.type === "sangria" ? "Sangria" : "Suprimento"}: {item.reason}
                         <span className="text-xs text-muted-foreground"> · {item.byName ?? ""} {formatDateTime(item.at).slice(-5)}</span>
                       </span>
@@ -136,10 +144,14 @@ export function CashDesk({ received }: { received: WithId<Transaction>[] }) {
                   className="grid gap-2 sm:grid-cols-[8.5rem_9rem_1fr_auto] sm:items-end"
                   onSubmit={(event) => {
                     event.preventDefault();
-                    void run(async () => {
-                      await addCashMovement(session, today, move);
-                      setMove((prev) => ({ ...prev, amount: 0, reason: "" }));
-                    }, move.type === "sangria" ? "Sangria registrada." : "Suprimento registrado.");
+                    void run(
+                      async () => {
+                        if (mustAsk) await ask({ type: "sangria", amount: move.amount, title: `Sangria: ${move.reason.trim()}`, reason: move.reason, payload: { date: today } });
+                        else await addCashMovement(session, today, move);
+                        setMove((prev) => ({ ...prev, amount: 0, reason: "" }));
+                      },
+                      mustAsk ? ASKED_MESSAGE : move.type === "sangria" ? "Sangria registrada." : "Suprimento registrado.",
+                    );
                   }}
                 >
                   <Field label="Tipo">
@@ -160,9 +172,26 @@ export function CashDesk({ received }: { received: WithId<Transaction>[] }) {
                     {(id) => <Input id={id} maxLength={200} placeholder="Ex.: levado ao cofre" value={move.reason} onChange={(event) => setMove((prev) => ({ ...prev, reason: event.target.value }))} />}
                   </Field>
                   <Button type="submit" variant="outline" disabled={pending || move.amount <= 0 || move.reason.trim().length < 3}>
-                    Registrar
+                    {mustAsk ? "Pedir aprovação" : "Registrar"}
                   </Button>
                 </form>
+              )}
+              {!closed && move.type === "sangria" && <ApprovalNotice amount={move.amount} what="esta sangria" />}
+              {sangrias.length > 0 && (
+                <ul className="grid gap-1.5 text-sm">
+                  {sangrias.map((item) => (
+                    <li key={item.id} className="flex flex-wrap items-center gap-2 rounded-lg bg-muted/60 px-3 py-2">
+                      <span className="min-w-0 flex-1 break-words">
+                        {item.title} · {formatMoney(item.amount)} <span className="text-xs text-muted-foreground">· {approvalStatusText(item, approvals.now)}</span>
+                      </span>
+                      {item.status === "aprovado" && !closed && (
+                        <Button type="button" size="sm" disabled={pending} onClick={() => void run(() => executeApproval(session, item), "Sangria registrada.")}>
+                          Registrar sangria aprovada
+                        </Button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
               )}
             </div>
 
@@ -180,9 +209,9 @@ export function CashDesk({ received }: { received: WithId<Transaction>[] }) {
                 <p className={cn("font-semibold", closedDifference === 0 ? "text-success" : "text-destructive")}>
                   {closedDifference === 0 ? "Caixa conferido: sem diferença." : `${closedDifference > 0 ? "Sobra" : "Falta"} de ${formatMoney(Math.abs(closedDifference))}.`}
                 </p>
-                {current.justification && <p className="text-muted-foreground">Justificativa: {current.justification}</p>}
+                {current.justification && <p className="break-words text-muted-foreground">Justificativa: {current.justification}</p>}
                 {!!current.recounts && <p className="text-xs text-muted-foreground">Recontou {current.recounts} vez(es) depois de ver a diferença.</p>}
-                {current.notes && <p className="text-muted-foreground">Observação: {current.notes}</p>}
+                {current.notes && <p className="break-words text-muted-foreground">Observação: {current.notes}</p>}
               </div>
             ) : (
               <form
@@ -202,15 +231,15 @@ export function CashDesk({ received }: { received: WithId<Transaction>[] }) {
                 </Field>
                 {checked && (
                   <div className="grid gap-1 rounded-lg bg-muted/60 p-3 text-sm">
-                    <p className="flex justify-between">
+                    <p className="flex justify-between gap-3">
                       <span>Esperado (troco + dinheiro{totals.in > 0 ? " + suprimentos" : ""}{totals.out > 0 ? " − sangrias" : ""})</span>
                       <span className="font-semibold tabular-nums">{formatMoney(expected)}</span>
                     </p>
-                    <p className="flex justify-between">
+                    <p className="flex justify-between gap-3">
                       <span>Contado</span>
                       <span className="font-semibold tabular-nums">{formatMoney(counted)}</span>
                     </p>
-                    <p className={cn("flex justify-between font-semibold", difference === 0 ? "text-success" : "text-destructive")}>
+                    <p className={cn("flex justify-between gap-3 font-semibold", difference === 0 ? "text-success" : "text-destructive")}>
                       <span>{difference === 0 ? "Sem diferença" : difference > 0 ? "Sobra" : "Falta"}</span>
                       <span className="tabular-nums">{difference === 0 ? "—" : formatMoney(Math.abs(difference))}</span>
                     </p>

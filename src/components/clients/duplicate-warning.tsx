@@ -29,7 +29,7 @@ export function DuplicateWarning({ matches, onUse }: { matches: DuplicateMatch[]
         <ul className="grid gap-1.5">
           {matches.slice(0, 4).map(({ client, reasons }) => (
             <li key={client.id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              <span className="font-medium text-foreground">{client.name}</span>
+              <span className="min-w-0 font-medium break-words text-foreground">{client.name}</span>
               <span className="tabular-nums">{formatPhone(client.phone)}</span>
               <span className="text-xs">({reasons.map((reason) => (reason === "telefone" ? "mesmo telefone" : "mesmo nome")).join(" e ")})</span>
               {onUse && (

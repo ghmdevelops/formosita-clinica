@@ -91,10 +91,10 @@ function QuoteView({ clinicId, token }: { clinicId: string; token: string }) {
       )}
       <div className="grid gap-3 rounded-2xl border bg-card p-5">
         <div className="flex items-center gap-3">
-          <div className="flex size-11 items-center justify-center rounded-full bg-accent text-accent-foreground">
+          <div className="flex size-11 shrink-0 items-center justify-center rounded-full bg-accent text-accent-foreground">
             <FileText className="size-5" />
           </div>
-          <div>
+          <div className="min-w-0 break-words">
             <p className="font-medium">{data.clinicName}</p>
             <p className="text-sm text-muted-foreground">Orçamento para {data.clientName}</p>
           </div>
@@ -102,10 +102,10 @@ function QuoteView({ clinicId, token }: { clinicId: string; token: string }) {
         <ul className="grid gap-1.5 border-t pt-3 text-sm">
           {data.items.map((item, index) => (
             <li key={`${item.procedureId}-${index}`} className="flex items-baseline justify-between gap-3">
-              <span>
+              <span className="min-w-0 break-words">
                 {item.name} <span className="text-xs text-muted-foreground">· {item.durationMin} min</span>
               </span>
-              <span className="tabular-nums">{formatMoney(item.price)}</span>
+              <span className="shrink-0 tabular-nums">{formatMoney(item.price)}</span>
             </li>
           ))}
         </ul>
@@ -126,7 +126,7 @@ function QuoteView({ clinicId, token }: { clinicId: string; token: string }) {
           <span className="tabular-nums">{formatMoney(data.total)}</span>
         </div>
         {!!data.depositAmount && <p className="text-sm text-muted-foreground">Para reservar o horário: sinal de {formatMoney(data.depositAmount)}, descontado do total.</p>}
-        {data.notes && <p className="rounded-lg bg-muted px-3 py-2 text-sm">{data.notes}</p>}
+        {data.notes && <p className="rounded-lg bg-muted px-3 py-2 text-sm break-words">{data.notes}</p>}
         <p className={expired ? "text-sm font-medium text-destructive" : "text-sm text-muted-foreground"}>
           {expired ? "Este orçamento venceu." : `Válido até ${formatDate(new Date(data.validUntil).toISOString().slice(0, 10))}.`}
         </p>

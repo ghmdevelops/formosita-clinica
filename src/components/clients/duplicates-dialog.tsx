@@ -117,8 +117,8 @@ export function DuplicatesDialog({ open, onOpenChange }: { open: boolean; onOpen
                             onChange={() => setKeepBy((prev) => ({ ...prev, [key]: client.id }))}
                           />
                           <span className="min-w-0 flex-1">
-                            <span className="block font-medium">{client.name}</span>
-                            <span className="block text-xs text-muted-foreground">
+                            <span className="block font-medium break-words">{client.name}</span>
+                            <span className="block text-xs break-words text-muted-foreground">
                               {formatPhone(client.phone)}
                               {client.email ? ` · ${client.email}` : ""} · cadastrada em {formatDate(new Date(client.createdAt).toISOString().slice(0, 10))}
                               {client.uid ? " · tem conta no portal" : ""}

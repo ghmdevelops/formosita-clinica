@@ -5,7 +5,8 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { useSession } from "@/components/auth-provider";
 import { PaymentForm } from "@/components/payments/payment-form";
-import { AdminOnly, EmptyState, LoadingBlock, PageHeader, Spinner, StatCard } from "@/components/shared";
+import { AdminOnly, EmptyState, LoadingBlock, PageHeader, StatCard } from "@/components/shared";
+import { SmsQueueDialog, type SmsQueue } from "@/components/sms-queue";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -15,10 +16,9 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { useClients, useMembers, useUnpaidAppointments } from "@/hooks/use-clinic";
 import { markOverdueSms } from "@/lib/actions";
 import { amountRemaining } from "@/lib/finance";
-import { errorMessage } from "@/lib/firebase";
 import { formatDate, formatMoney } from "@/lib/format";
 import { collectionMessage, delinquencyMessage, delinquencyPlan, toE164BR, type OverdueItem } from "@/lib/sms";
-import { reportSmsResult, sendSingleSms, sendSms } from "@/lib/sms-client";
+import { openSms } from "@/lib/sms-client";
 import type { Appointment, WithId } from "@/lib/types";
 
 function DelinquencyContent() {
@@ -27,7 +27,7 @@ function DelinquencyContent() {
   const { members } = useMembers();
   const { clients } = useClients();
   const [paying, setPaying] = useState<WithId<Appointment> | null>(null);
-  const [notifying, setNotifying] = useState<string | null>(null);
+  const [queue, setQueue] = useState<SmsQueue | null>(null);
 
   const clientById = new Map(clients.map((client) => [client.id, client]));
   const daysLate = (date: string) => Math.round((Date.parse(today) - Date.parse(date)) / 86_400_000);
@@ -42,30 +42,29 @@ function DelinquencyContent() {
     professionalId: item.professionalId,
   });
 
-  /** SMS para a equipe (administracao, gerencia, recepcao e o profissional do atendimento). */
-  async function notifyTeam(list: WithId<Appointment>[], key: string) {
-    setNotifying(key);
-    try {
-      const plan = delinquencyPlan(
-        members.map((member) => ({ id: member.id, phone: member.phone, role: member.role, active: member.active })),
-        list.map(toItem),
-      );
-      if (plan.length === 0) throw new Error("Ninguém da equipe tem celular cadastrado (Equipe → coluna Celular).");
-      const result = await sendSms(
-        session,
-        "aviso",
-        plan.map((entry) => ({ to: entry.to, text: delinquencyMessage(session.clinic.name, entry.items) })),
-      );
-      reportSmsResult(result);
-      if (result.configured && result.sent > 0) await markOverdueSms(session, list.map((item) => item.id), today);
-    } catch (error) {
-      toast.error(errorMessage(error));
-    }
-    setNotifying(null);
+  /** SMS para a equipe (administracao, gerencia, recepcao e o profissional do atendimento), um por pessoa, pelo celular de quem usa o sistema. */
+  function notifyTeam(list: WithId<Appointment>[]) {
+    const plan = delinquencyPlan(
+      members.map((member) => ({ id: member.id, phone: member.phone, role: member.role, active: member.active })),
+      list.map(toItem),
+    ).filter((entry) => toE164BR(entry.to));
+    if (plan.length === 0) return void toast.error("Ninguém da equipe tem celular cadastrado (Equipe → coluna Celular).");
+    const nameOf = new Map(members.map((member) => [member.id, member.name]));
+    setQueue({
+      title: "Avisar a equipe por SMS",
+      items: plan.map((entry) => ({
+        key: entry.memberId,
+        name: nameOf.get(entry.memberId) ?? "Equipe",
+        phone: entry.to,
+        text: delinquencyMessage(session.clinic.name, entry.items),
+        detail: `${entry.items.length} pagamento(s) em aberto`,
+      })),
+      onOpened: (item) => markOverdueSms(session, plan.find((entry) => entry.memberId === item.key)?.items.map((overdueItem) => overdueItem.id) ?? [], today),
+    });
   }
 
-  /** Cobranca ao cliente (SMS pelo sistema ou WhatsApp). */
-  async function charge(item: WithId<Appointment>, channel: "sms" | "whatsapp") {
+  /** Cobranca ao cliente (SMS pelo celular ou WhatsApp). */
+  function charge(item: WithId<Appointment>, channel: "sms" | "whatsapp") {
     const phone = clientById.get(item.clientId)?.phone;
     if (!phone || !toE164BR(phone)) return void toast.error("Este cliente não tem um celular válido cadastrado.");
     const text = collectionMessage(session.clinic.name, item.clientName, item.procedureName, item.date, amountRemaining(item));
@@ -73,12 +72,7 @@ function DelinquencyContent() {
       window.open(`https://wa.me/${(toE164BR(phone) ?? "").replace(/\D/g, "")}?text=${encodeURIComponent(text)}`, "_blank", "noopener");
       return;
     }
-    try {
-      const outcome = await sendSingleSms(session, "cliente", phone, text);
-      toast.success(outcome === "enviado" ? "SMS de cobrança enviado." : "Sem SMS automático ativado: abrimos o WhatsApp com a mensagem pronta (e copiamos o texto). É só enviar.");
-    } catch (error) {
-      toast.error(errorMessage(error));
-    }
+    openSms(phone, text);
   }
 
   return (
@@ -87,18 +81,17 @@ function DelinquencyContent() {
         title="Inadimplências"
         description="Atendimentos concluídos sem pagamento registrado. Verifique com a equipe e registre o pagamento com a foto do recibo."
       >
-        <Button variant="outline" disabled={overdue.length === 0 || notifying !== null} onClick={() => notifyTeam(overdue, "all")}>
-          {notifying === "all" ? <Spinner /> : <MessageSquareText />} Avisar a equipe por SMS agora
+        <Button variant="outline" disabled={overdue.length === 0} onClick={() => notifyTeam(overdue)}>
+          <MessageSquareText /> Avisar a equipe por SMS agora
         </Button>
       </PageHeader>
 
       <Alert>
         <BellRing />
-        <AlertTitle>Aviso automático por SMS</AlertTitle>
+        <AlertTitle>Aviso por SMS pelo seu celular</AlertTitle>
         <AlertDescription>
-          Enquanto houver pagamento em aberto de dias anteriores, o sistema envia um SMS por dia à administração, à gerência, à recepção e ao profissional do
-          atendimento. Isso acontece toda manhã (agendador) e sempre que um administrador abre o sistema. Exige o provedor de SMS configurado e o celular da
-          equipe cadastrado em Equipe.
+          Em “Avisar equipe”, o app de mensagens do seu celular abre com o texto pronto para a administração, a gerência, a recepção e o profissional do
+          atendimento: é só enviar (cada um recebe um SMS comum, do seu número). É preciso o celular da equipe cadastrado em Equipe.
         </AlertDescription>
       </Alert>
 
@@ -129,7 +122,7 @@ function DelinquencyContent() {
                     {late > 0 ? <Badge variant="destructive">{late} dia(s) de atraso</Badge> : <Badge variant="secondary">Hoje</Badge>}
                   </CardTitle>
                 </CardHeader>
-                <CardContent className="grid gap-1 text-sm">
+                <CardContent className="grid gap-1 text-sm break-words">
                   <p className="font-medium">
                     {item.clientName} · {item.procedureName}
                   </p>
@@ -142,8 +135,8 @@ function DelinquencyContent() {
                   {item.overdueSmsDate === today && <p className="text-xs text-muted-foreground">A equipe já foi avisada por SMS hoje.</p>}
                 </CardContent>
                 <CardFooter className="flex-wrap justify-end gap-2">
-                  <Button variant="outline" size="sm" disabled={notifying !== null} onClick={() => notifyTeam([item], item.id)}>
-                    {notifying === item.id ? <Spinner /> : <MessageSquareText />} Avisar equipe
+                  <Button variant="outline" size="sm" onClick={() => notifyTeam([item])}>
+                    <MessageSquareText /> Avisar equipe
                   </Button>
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
@@ -175,6 +168,8 @@ function DelinquencyContent() {
           {paying && <PaymentForm key={paying.id} appointment={paying} onDone={() => setPaying(null)} />}
         </DialogContent>
       </Dialog>
+
+      <SmsQueueDialog queue={queue} onClose={() => setQueue(null)} />
     </>
   );
 }

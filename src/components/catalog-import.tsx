@@ -19,6 +19,7 @@ import { errorMessage } from "@/lib/firebase";
 import { formatMoney, todayISO } from "@/lib/format";
 import type { Appointment } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { formatQty } from "@/lib/units";
 
 type Mode = "adicionar" | "remover";
 type Item = { category: string; name: string };
@@ -83,9 +84,9 @@ function Group<T extends Item>({
           const id = `${mode}-${title}-${category}`;
           return (
             <div key={category} className={cn("rounded-lg border", count > 0 && (mode === "remover" ? "border-destructive/50" : "border-primary/50"), keys.length === 0 && "bg-muted/30")}>
-              <div className="flex items-center gap-2 px-2.5 py-2">
+              <div className="flex flex-wrap items-center gap-2 px-2.5 py-2">
                 <Checkbox id={id} checked={state} disabled={keys.length === 0} onCheckedChange={() => setMany(keys, state !== true)} />
-                <Label htmlFor={id} className="grid flex-1 gap-0 text-sm leading-snug font-normal">
+                <Label htmlFor={id} className="grid min-w-0 grow basis-32 gap-0 text-sm leading-snug font-normal">
                   <span className="font-medium">{category}</span>
                   <span className="text-xs text-muted-foreground">
                     {keys.length === 0 ? `tudo ${unavailableText}` : `${count} de ${keys.length} marcado(s)${list.length > keys.length ? ` · ${list.length - keys.length} ${unavailableText}` : ""}`}
@@ -95,7 +96,7 @@ function Group<T extends Item>({
                   type="button"
                   aria-expanded={open}
                   onClick={() => setExpanded((prev) => (open ? prev.filter((item) => item !== category) : [...prev, category]))}
-                  className="flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+                  className="ml-auto flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
                 >
                   {open ? "Ocultar" : `Ver itens (${list.length})`} <ChevronDown className={cn("size-3.5 transition-transform", open && "rotate-180")} />
                 </button>
@@ -109,7 +110,7 @@ function Group<T extends Item>({
                     return (
                       <div key={key} className={cn("flex items-start gap-2 rounded-md px-1.5 py-1", !usable && "bg-muted/30")}>
                         <Checkbox id={itemId} className="mt-0.5" checked={usable && selected.has(key)} disabled={!usable} onCheckedChange={(value) => setMany([key], value === true)} />
-                        <Label htmlFor={itemId} className="grid gap-0 text-sm leading-snug font-normal">
+                        <Label htmlFor={itemId} className="grid min-w-0 gap-0 text-sm leading-snug font-normal">
                           <span>{item.name}</span>
                           <span className="text-xs text-muted-foreground">{usable ? describe(item) : unavailableText}</span>
                         </Label>
@@ -258,7 +259,7 @@ export function CatalogImport({ label = "Adicionar itens comuns de clínica" }: 
                 key={item}
                 type="button"
                 size="sm"
-                className="flex-1"
+                className="h-auto min-h-7 min-w-0 flex-1 shrink py-0.5 whitespace-normal"
                 variant={mode === item ? (item === "remover" ? "destructive" : "default") : "ghost"}
                 aria-pressed={mode === item}
                 onClick={() => switchMode(item)}
@@ -275,7 +276,7 @@ export function CatalogImport({ label = "Adicionar itens comuns de clínica" }: 
             available={productAvailable}
             selected={selectedProducts}
             mode={mode}
-            describe={(item) => `${item.unit} · mínimo ${item.min} · custo ref. ${formatMoney(item.cost)}`}
+            describe={(item) => `${item.packLabel && item.packSize ? `${item.packLabel} de ${item.packSize} ${item.unit}` : item.unit} · mínimo ${formatQty(item.min, item.unit)} · custo ref. ${formatMoney(Math.round(item.cost * (item.packSize ?? 1)))} por ${item.packLabel ?? item.unit}`}
             onChange={setProductKeys}
           />
           <Group
@@ -343,13 +344,14 @@ export function CatalogImport({ label = "Adicionar itens comuns de clínica" }: 
               {confirming ? "Voltar" : "Cancelar"}
             </Button>
             {mode === "adicionar" ? (
-              <Button type="button" onClick={add} disabled={pending || addCount + chosenProcedures.length === 0}>
+              <Button type="button" className="h-auto min-h-8 shrink py-1 whitespace-normal" onClick={add} disabled={pending || addCount + chosenProcedures.length === 0}>
                 {pending && <Spinner />} Adicionar {addCount} produto(s) e {chosenProcedures.length} procedimento(s)
               </Button>
             ) : (
               <Button
                 type="button"
                 variant="destructive"
+                className="h-auto min-h-8 shrink py-1 whitespace-normal"
                 onClick={() => (confirming ? remove() : setConfirming(true))}
                 disabled={pending || plan.productIds.length + plan.procedureIds.length === 0}
               >

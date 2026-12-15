@@ -2,10 +2,10 @@
  * Alertas de integridade: sinais de que algo pode estar errado (ou foi mexido sem cuidado) no caixa, nos pagamentos e nas
  * alteracoes. Funcoes puras sobre dados de um periodo; a tela so busca os dados quando o administrador pede.
  */
-import type { Appointment, AuditEntry, CashDay, Member, Quote, Transaction, WithId } from "./types";
+import type { Appointment, AuditEntry, CashDay, Member, Quote, StockMovement, Transaction, WithId } from "./types";
 
 export type Severity = "alta" | "media" | "baixa";
-export type AlertKind = "caixa" | "caixa-aberto" | "desconto" | "exclusoes" | "fora-do-horario" | "sem-pagamento" | "pagamento-sem-atendimento" | "estornos";
+export type AlertKind = "caixa" | "caixa-aberto" | "desconto" | "exclusoes" | "fora-do-horario" | "sem-pagamento" | "pagamento-sem-atendimento" | "estornos" | "pix" | "retroativo" | "seguranca" | "estoque";
 
 export interface IntegrityAlert {
   /** Estavel (para marcar como conferido). */
@@ -29,6 +29,9 @@ export interface IntegrityInput {
   quotes: WithId<Quote>[];
   members: WithId<Member>[];
   clinic: { openTime: string; closeTime: string; workDays: number[] };
+  /** Movimentacoes de estoque do periodo e o custo de cada produto (centavos): retiradas manuais e uso acima do padrao. */
+  movements?: WithId<StockMovement>[];
+  costs?: Map<string, number>;
 }
 
 const money = (cents: number) => (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
@@ -50,6 +53,11 @@ export function saoPaulo(at: number): { date: string; minutes: number; weekday: 
 const DELETING = /^(Excluiu|Estornou|Cancelou despesa|Esvaziou a lixeira|Desfez pagamento)/;
 const BURST_MS = 30 * 60_000;
 const BURST_MIN = 3;
+/** Pagamento lancado com data pelo menos assim tantos dias antes do dia do lancamento vira alerta. */
+const RETRO_DAYS = 4;
+/** Retirada de estoque esperando a conferencia ha pelo menos tantos dias vira alerta; tantas retiradas fora do padrao da mesma pessoa tambem. */
+const STOCK_REVIEW_DAYS = 2;
+const STOCK_FREQUENT = 3;
 
 export function integrityAlerts(input: IntegrityInput): IntegrityAlert[] {
   const alerts: IntegrityAlert[] = [];
@@ -184,6 +192,82 @@ export function integrityAlerts(input: IntegrityInput): IntegrityAlert[] {
   for (const transaction of input.transactions) if (transaction.status === "estornado" && transaction.reversal) reversals.set(transaction.reversal.by, (reversals.get(transaction.reversal.by) ?? 0) + 1);
   for (const [uid, count] of reversals) {
     if (count >= 3) add({ id: `estornos-${uid}`, severity: "media", kind: "estornos", title: `${memberName(uid)} fez ${count} estornos no período`, detail: "Confira os motivos em Financeiro (lançamentos estornados mostram quem, quando e por quê).", at: Date.now(), href: "/financeiro" });
+  }
+
+  // 8) Chave Pix da clinica alterada (desvia o dinheiro dos sinais): sempre merece uma conferencia.
+  for (const entry of input.audit) {
+    if (entry.action !== "Alterou a chave Pix") continue;
+    add({ id: `pix-${entry.id}`, severity: "alta", kind: "pix", title: `Chave Pix da clínica alterada por ${entry.userName || memberName(entry.userId)} em ${brDate(saoPaulo(entry.at).date)}`, detail: entry.detail ?? "Confirme que a troca foi combinada.", at: entry.at, href: "/auditoria" });
+  }
+
+  // 9) Pagamento lancado com data de varios dias antes: pode ser esquecimento, mas tambem e jeito de mexer em mes ja conferido.
+  for (const transaction of input.transactions) {
+    if (transaction.type !== "receita" || transaction.status === "estornado") continue;
+    const entered = saoPaulo(transaction.createdAt).date;
+    const days = Math.round((dayMs(entered) - dayMs(transaction.date)) / 86_400_000);
+    if (days < RETRO_DAYS) continue;
+    add({
+      id: `retroativo-${transaction.id}`,
+      severity: days >= 15 ? "alta" : "media",
+      kind: "retroativo",
+      title: `Pagamento de ${money(transaction.amount)} lançado em ${brDate(entered)} com data de ${brDate(transaction.date)} (${days} dias antes)`,
+      detail: `${transaction.description || transaction.category}. Lançado por ${memberName(transaction.createdBy)}.`,
+      at: transaction.createdAt,
+      href: "/financeiro",
+    });
+  }
+
+  // 10) Seguranca do acesso mudada (aprovacao em dupla, inatividade, duas etapas): enfraquecer a protecao e grave.
+  for (const entry of input.audit) {
+    if (!/^(Enfraqueceu|Alterou) a segurança do acesso$/.test(entry.action)) continue;
+    const weaker = entry.action.startsWith("Enfraqueceu");
+    add({
+      id: `seguranca-${entry.id}`,
+      severity: weaker ? "alta" : "media",
+      kind: "seguranca",
+      title: `${weaker ? "Segurança do acesso enfraquecida" : "Segurança do acesso alterada"} por ${entry.userName || memberName(entry.userId)} em ${brDate(saoPaulo(entry.at).date)}`,
+      detail: entry.detail ?? "Confirme que a mudança foi combinada.",
+      at: entry.at,
+      href: "/auditoria",
+    });
+  }
+
+  // 11) Estoque: retirada esperando conferencia ha dias, e pessoas que retiram ou usam acima do padrao com frequencia.
+  const stock = (input.movements ?? []).filter((movement) => movement.type === "saida");
+  for (const movement of stock) {
+    if (movement.review !== "pendente") continue;
+    const days = Math.round((dayMs(input.today) - dayMs(saoPaulo(movement.createdAt).date)) / 86_400_000);
+    if (days < STOCK_REVIEW_DAYS) continue;
+    add({
+      id: `estoque-pendente-${movement.id}`,
+      severity: days >= 7 ? "alta" : "media",
+      kind: "estoque",
+      title: `Retirada de ${movement.quantity} de ${movement.productName} por ${movement.userName} espera conferência há ${days} dias`,
+      detail: movement.justification ?? movement.reason,
+      at: movement.createdAt,
+      href: "/estoque",
+    });
+  }
+  const events = new Map<string, { name: string; count: number; value: number }>();
+  for (const movement of stock) {
+    const manual = !movement.appointmentId && !movement.purchaseId;
+    const over = movement.expected !== undefined && movement.quantity > movement.expected + 0.0005;
+    if (!manual && !over) continue;
+    const base = manual ? movement.quantity : movement.quantity - (movement.expected ?? 0);
+    const entry = events.get(movement.userId) ?? { name: movement.userName, count: 0, value: 0 };
+    events.set(movement.userId, { name: entry.name, count: entry.count + 1, value: entry.value + Math.round((input.costs?.get(movement.productId) ?? 0) * base) });
+  }
+  for (const [uid, entry] of events) {
+    if (entry.count < STOCK_FREQUENT) continue;
+    add({
+      id: `estoque-frequente-${uid}`,
+      severity: entry.count >= STOCK_FREQUENT * 2 ? "alta" : "media",
+      kind: "estoque",
+      title: `${entry.name} fez ${entry.count} retiradas fora do padrão no período${entry.value ? ` (${money(entry.value)} em custo)` : ""}`,
+      detail: "Retiradas manuais e usos acima da ficha padrão dos procedimentos. Veja em Estoque → Controle de uso.",
+      at: Date.now(),
+      href: "/estoque",
+    });
   }
 
   const rank: Record<Severity, number> = { alta: 0, media: 1, baixa: 2 };

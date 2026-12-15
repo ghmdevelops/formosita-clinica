@@ -1,16 +1,14 @@
 import { dbGet, dbPatch, signInWithPassword } from "@/lib/server/firebase-rest";
-import { sendMany, smsConfigured } from "@/lib/server/sms";
 import { lockKeys } from "@/lib/schedule";
-import { waitlistMessage } from "@/lib/sms";
 import { hasFullAccess, type Appointment, type ConfirmChoice, type ConfirmLink, type Member, type WaitlistEntry } from "@/lib/types";
-import { waitlistBookingLink, waitlistMatches } from "@/lib/waitlist";
+import { waitlistMatches } from "@/lib/waitlist";
 
 /**
  * Resposta do cliente ao lembrete (link de 1 toque), aplicada NA HORA pelo servidor, sem depender de alguem da equipe
- * estar com o sistema aberto: confirma ou cancela o atendimento (liberando o horario), avisa a equipe pelo sino e,
- * num cancelamento, oferece a vaga para a lista de espera.
+ * estar com o sistema aberto: confirma ou cancela o atendimento (liberando o horario) e avisa a equipe pelo sino
+ * (num cancelamento, tambem que ha gente na lista de espera querendo a vaga).
  *
- * Usa o mesmo usuario de automacao do cron (AUTOMATION_EMAIL / AUTOMATION_PASSWORD, administrador das clinicas em
+ * Usa um usuario de automacao (AUTOMATION_EMAIL / AUTOMATION_PASSWORD, administrador das clinicas em
  * AUTOMATION_CLINIC_IDS). Sem essa configuracao responde 501 e a pagina grava a resposta como antes (a equipe aplica
  * quando abrir o sistema). O token do link e a credencial do cliente: so vale para aquele atendimento, uma vez, ate expirar.
  */
@@ -69,21 +67,12 @@ export async function POST(request: Request) {
     }
   }
 
-  // 3) Lista de espera: num cancelamento, as primeiras pessoas que querem o mesmo procedimento recebem o link (com SMS ativado).
+  // 3) Lista de espera: num cancelamento, a equipe e avisada de quantas pessoas querem o mesmo procedimento (e avisa por SMS em Lista de espera).
   let waitlistNote = "";
   if (appointment && status === "cancelado") {
     const waiting = await dbGet<Record<string, WaitlistEntry>>(`${base}/waitlist`, idToken, { orderBy: '"status"', equalTo: '"aguardando"' });
     const matches = waitlistMatches(Object.entries(waiting ?? {}).map(([id, item]) => ({ ...item, id })), appointment);
-    if (matches.length && smsConfigured()) {
-      const origin = process.env.NEXT_PUBLIC_APP_URL || new URL(request.url).origin;
-      const bookingLink = waitlistBookingLink(origin, clinicId, appointment.procedureId);
-      const result = await sendMany(matches.map((item) => ({ to: item.phone, text: waitlistMessage(link.clinicName, item.name, item.procedureName, bookingLink) })));
-      const sent = matches.filter((item) => !result.failed.some((failure) => failure.to === item.phone));
-      for (const item of sent) updates[`waitlist/${item.id}/status`] = "avisado";
-      waitlistNote = sent.length ? ` Avisamos ${sent.length} pessoa(s) da lista de espera por SMS.` : "";
-    } else if (matches.length) {
-      waitlistNote = ` ${matches.length} pessoa(s) na lista de espera querem esse horário: chame pelo WhatsApp em Lista de espera.`;
-    }
+    if (matches.length) waitlistNote = ` ${matches.length} pessoa(s) na lista de espera querem esse horário: avise por SMS em Lista de espera.`;
   }
 
   // 4) Avisa a gestao, a recepcao e o profissional pelo sino.

@@ -42,7 +42,7 @@ export default function ReviewsPage() {
   return (
     <>
       <PageHeader title="Avaliações" description="O que os clientes acharam do atendimento. Notas baixas pedem retorno; as autorizadas podem virar depoimento no site." />
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <StatCard title="Nota média" value={reviews.length ? average.toFixed(1).replace(".", ",") : "—"} hint={`${reviews.length} avaliação(ões)`} icon={Star} tone="success" />
         <StatCard title="Notas baixas a tratar" value={String(low.length)} hint="3 estrelas ou menos" icon={Star} tone={low.length ? "destructive" : "success"} />
       </div>
@@ -59,7 +59,7 @@ export default function ReviewsPage() {
             return (
               <Card key={item.id} className={needsAttention ? "ring-destructive/40" : undefined}>
                 <CardHeader>
-                  <CardTitle className="flex flex-wrap items-center gap-2">
+                  <CardTitle className="flex flex-wrap items-center gap-2 [overflow-wrap:anywhere]">
                     {item.clientName} <Stars value={response.rating} />
                     {needsAttention && <Badge variant="destructive">Entrar em contato</Badge>}
                     {item.published && <Badge variant="secondary">No site</Badge>}
@@ -69,7 +69,7 @@ export default function ReviewsPage() {
                   <p>
                     {item.procedureName} · {formatDate(item.date)} · com {item.professionalName}
                   </p>
-                  {response.comment ? <p className="text-muted-foreground">“{response.comment}”</p> : <p className="text-muted-foreground">Sem comentário.</p>}
+                  {response.comment ? <p className="break-words text-muted-foreground">“{response.comment}”</p> : <p className="text-muted-foreground">Sem comentário.</p>}
                   <p className="text-xs text-muted-foreground">
                     Respondida em {formatDateTime(response.at)} · {response.publicOk ? "autorizou exibir no site" : "não autorizou exibir no site"}
                   </p>

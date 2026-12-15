@@ -3,7 +3,9 @@
 import { AlertTriangle, CalendarClock, CheckCircle2, ChevronLeft, ChevronRight, Landmark, Pencil, Plus, Undo2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { ApprovalNotice, ASKED_MESSAGE, useAskApproval } from "@/components/approvals/ask-approval";
 import { useSession } from "@/components/auth-provider";
+import { PayDialog } from "@/components/bills/pay-dialog";
 import { Hint } from "@/components/hint";
 import { AdminOnly, EmptyState, Field, LoadingBlock, MoneyInput, PageHeader, Spinner, StatCard } from "@/components/shared";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -14,9 +16,10 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { useApprovals } from "@/hooks/use-approvals";
 import { useMembers } from "@/hooks/use-clinic";
 import { useList } from "@/hooks/use-realtime";
-import { payBill, saveItem, undoBillPayment } from "@/lib/actions";
+import { saveItem, undoBillPayment } from "@/lib/actions";
 import { billAttention, billOccurrences, billTotals, type BillOccurrence } from "@/lib/bills";
 import { errorMessage } from "@/lib/firebase";
 import { addDaysISO } from "@/lib/finance";
@@ -31,7 +34,7 @@ const STATUS_STYLE = {
 } as const;
 
 function BillForm({ bill, onDone }: { bill: WithId<Bill> | null; onDone: () => void }) {
-  const { base, uid } = useSession();
+  const { base, uid, canRelease } = useSession();
   const { members } = useMembers();
   const [form, setForm] = useState({
     category: (bill?.category ?? "outros") as BillCategory,
@@ -40,6 +43,8 @@ function BillForm({ bill, onDone }: { bill: WithId<Bill> | null; onDone: () => v
     startDate: bill?.startDate ?? addDaysISO(todayISO(), 7),
     monthly: (bill?.recurrence ?? "monthly") === "monthly",
     memberId: bill?.memberId ?? "",
+    payMethod: (bill?.payMethod ?? "pix") as PaymentMethod,
+    payInfo: bill?.payInfo ?? "",
     notes: bill?.notes ?? "",
   });
   const [pending, setPending] = useState(false);
@@ -72,7 +77,7 @@ function BillForm({ bill, onDone }: { bill: WithId<Bill> | null; onDone: () => v
         startDate: form.startDate,
         recurrence: form.monthly ? "monthly" : "none",
         ...(form.monthly ? { dueDay: Number(form.startDate.slice(8, 10)) } : {}),
-        ...(salary && member ? { memberId: member.id, memberName: member.name } : {}),
+        ...(salary && member ? { memberId: member.id, memberName: member.name, payMethod: form.payMethod, ...(form.payInfo.trim() ? { payInfo: form.payInfo.trim().slice(0, 200) } : {}) } : {}),
         ...(bill?.endDate ? { endDate: bill.endDate } : {}),
         ...(form.notes.trim() ? { notes: form.notes.trim() } : {}),
         active: bill?.active ?? true,
@@ -98,11 +103,13 @@ function BillForm({ bill, onDone }: { bill: WithId<Bill> | null; onDone: () => v
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {(Object.keys(BILL_CATEGORY_LABEL) as BillCategory[]).map((key) => (
-                  <SelectItem key={key} value={key}>
-                    {BILL_CATEGORY_LABEL[key]}
-                  </SelectItem>
-                ))}
+                {(Object.keys(BILL_CATEGORY_LABEL) as BillCategory[])
+                  .filter((key) => key !== "salario" || canRelease)
+                  .map((key) => (
+                    <SelectItem key={key} value={key}>
+                      {BILL_CATEGORY_LABEL[key]}
+                    </SelectItem>
+                  ))}
               </SelectContent>
             </Select>
           )}
@@ -114,7 +121,7 @@ function BillForm({ bill, onDone }: { bill: WithId<Bill> | null; onDone: () => v
                 <SelectTrigger id={id} className="w-full">
                   <SelectValue placeholder="Escolha da equipe" />
                 </SelectTrigger>
-                <SelectContent>
+                <SelectContent className="max-w-[calc(100vw-2rem)]">
                   {members
                     .filter((member) => member.active)
                     .map((member) => (
@@ -131,6 +138,29 @@ function BillForm({ bill, onDone }: { bill: WithId<Bill> | null; onDone: () => v
         )}
       </div>
       {salary && <Field label="Nome na lista">{(id) => <Input id={id} required value={form.name} onChange={(event) => set({ name: event.target.value })} />}</Field>}
+      {salary && (
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Forma de pagamento">
+            {(id) => (
+              <Select value={form.payMethod} onValueChange={(value) => set({ payMethod: value as PaymentMethod })}>
+                <SelectTrigger id={id} className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {(["pix", "dinheiro"] as PaymentMethod[]).map((key) => (
+                    <SelectItem key={key} value={key}>
+                      {PAYMENT_LABEL[key]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
+          </Field>
+          <Field label="Dados para pagar" hint="Chave Pix, banco, agência e conta. Só a gestão vê.">
+            {(id) => <Input id={id} maxLength={200} value={form.payInfo} onChange={(event) => set({ payInfo: event.target.value })} />}
+          </Field>
+        </div>
+      )}
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Valor previsto">{(id) => <MoneyInput id={id} value={form.amount} onChange={(amount) => set({ amount })} />}</Field>
         <Field label={form.monthly ? "Primeiro vencimento" : "Vencimento"} hint={form.monthly ? "Depois repete no mesmo dia, todo mês." : undefined}>
@@ -150,85 +180,33 @@ function BillForm({ bill, onDone }: { bill: WithId<Bill> | null; onDone: () => v
   );
 }
 
-function PayDialog({ occurrence, onClose }: { occurrence: BillOccurrence | null; onClose: () => void }) {
-  const session = useSession();
-  const [amount, setAmount] = useState(occurrence?.amount ?? 0);
-  const [date, setDate] = useState(todayISO());
-  const [method, setMethod] = useState<PaymentMethod>("pix");
-  const [note, setNote] = useState("");
-  const [pending, setPending] = useState(false);
-
-  async function confirm(event: React.FormEvent) {
-    event.preventDefault();
-    if (!occurrence) return;
-    setPending(true);
-    try {
-      await payBill(session, occurrence, { amount, paidDate: date, method, note });
-      toast.success("Conta marcada como paga. A despesa entrou no Financeiro.");
-      onClose();
-    } catch (error) {
-      toast.error(errorMessage(error));
-    }
-    setPending(false);
-  }
-
-  return (
-    <Dialog open={!!occurrence} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>Marcar como paga</DialogTitle>
-          <DialogDescription>
-            {occurrence?.bill.name} · vence em {occurrence ? formatDate(occurrence.dueDate) : ""}
-          </DialogDescription>
-        </DialogHeader>
-        {occurrence && (
-          <form onSubmit={confirm} className="grid gap-4">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Valor pago" hint={`Previsto: ${formatMoney(occurrence.bill.amount)}`}>
-                {(id) => <MoneyInput id={id} value={amount} onChange={setAmount} />}
-              </Field>
-              <Field label="Data do pagamento">{(id) => <Input id={id} type="date" max={todayISO()} required value={date} onChange={(event) => setDate(event.target.value)} />}</Field>
-            </div>
-            <Field label="Forma de pagamento">
-              {(id) => (
-                <Select value={method} onValueChange={(value) => setMethod(value as PaymentMethod)}>
-                  <SelectTrigger id={id} className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {(Object.keys(PAYMENT_LABEL) as PaymentMethod[]).map((key) => (
-                      <SelectItem key={key} value={key}>
-                        {PAYMENT_LABEL[key]}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              )}
-            </Field>
-            <Field label="Observação (opcional)">{(id) => <Input id={id} maxLength={200} value={note} onChange={(event) => setNote(event.target.value)} />}</Field>
-            <DialogFooter>
-              <Button type="submit" disabled={pending}>
-                {pending && <Spinner />} Confirmar pagamento
-              </Button>
-            </DialogFooter>
-          </form>
-        )}
-      </DialogContent>
-    </Dialog>
-  );
-}
-
 function UndoDialog({ payment, onClose }: { payment: WithId<BillPayment> | null; onClose: () => void }) {
   const session = useSession();
   const [reason, setReason] = useState("");
   const [pending, setPending] = useState(false);
+  const { needs, ask } = useAskApproval();
+  const approvals = useApprovals();
+  const mustAsk = !!payment?.transactionId && needs(payment.amount);
+  const existing = payment?.transactionId ? approvals.openFor("estorno", payment.transactionId) : undefined;
 
   async function confirm() {
     if (!payment) return;
     setPending(true);
     try {
-      await undoBillPayment(session, payment, reason);
-      toast.success("Pagamento desfeito. A despesa foi estornada.");
+      if (mustAsk && payment.transactionId) {
+        await ask({
+          type: "estorno",
+          amount: payment.amount,
+          title: `Desfazer pagamento de conta (${payment.month}) · ${formatMoney(payment.amount)}`,
+          reason,
+          targetId: payment.transactionId,
+          payload: { via: "conta", billPaymentId: payment.id },
+        });
+        toast.success(ASKED_MESSAGE);
+      } else {
+        await undoBillPayment(session, payment, reason);
+        toast.success("Pagamento desfeito. A despesa foi estornada.");
+      }
       setReason("");
       onClose();
     } catch (error) {
@@ -245,9 +223,11 @@ function UndoDialog({ payment, onClose }: { payment: WithId<BillPayment> | null;
           <DialogDescription>A despesa lançada no Financeiro é estornada (fica no histórico) e a conta volta a “em aberto”.</DialogDescription>
         </DialogHeader>
         <Field label="Motivo (obrigatório)">{(id) => <Textarea id={id} rows={3} maxLength={200} value={reason} onChange={(event) => setReason(event.target.value)} />}</Field>
+        {payment && <ApprovalNotice amount={payment.amount} what="desfazer este pagamento" />}
+        {existing && <p className="rounded-lg bg-muted/60 px-3 py-2 text-sm">Já existe um pedido para desfazer este pagamento. Veja em Aprovações.</p>}
         <DialogFooter>
-          <Button variant="destructive" disabled={pending || reason.trim().length < 5} onClick={confirm}>
-            {pending && <Spinner />} Desfazer pagamento
+          <Button variant="destructive" disabled={pending || reason.trim().length < 5 || !!existing} onClick={confirm}>
+            {pending && <Spinner />} {mustAsk ? "Pedir aprovação" : "Desfazer pagamento"}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -256,7 +236,7 @@ function UndoDialog({ payment, onClose }: { payment: WithId<BillPayment> | null;
 }
 
 function BillsContent() {
-  const { base } = useSession();
+  const { base, canRelease } = useSession();
   const [today] = useState(todayISO);
   const [month, setMonth] = useState(() => todayISO().slice(0, 7));
   const bills = useList<Bill>(`${base}/bills`);
@@ -307,7 +287,7 @@ function BillsContent() {
         </Button>
       </div>
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard title="Previsto no mês" value={formatMoney(totals.expected)} icon={Landmark} />
         <StatCard title="Pago" value={formatMoney(totals.paid)} icon={CheckCircle2} tone="success" />
         <StatCard title="Em aberto" value={formatMoney(totals.open)} icon={CalendarClock} tone="warning" />
@@ -326,13 +306,13 @@ function BillsContent() {
         <ul className="grid gap-2">
           {occurrences.map((item) => (
             <li key={`${item.bill.id}-${item.month}`} className="flex flex-wrap items-center gap-3 rounded-xl border bg-card px-3 py-2.5">
-              <div className="min-w-0 flex-1">
+              <div className="min-w-40 flex-1 sm:min-w-0">
                 <p className="flex flex-wrap items-center gap-2 font-medium">
                   <span className="truncate">{item.bill.name}</span>
                   <Badge variant="secondary">{BILL_CATEGORY_LABEL[item.bill.category]}</Badge>
                   {!item.bill.active && <Badge variant="outline">Encerrada</Badge>}
                 </p>
-                <p className="text-xs text-muted-foreground">
+                <p className="text-xs break-words text-muted-foreground">
                   {item.status === "pago" && item.payment
                     ? `Paga em ${formatDate(item.payment.paidDate ?? item.dueDate)} por ${item.payment.paidByName ?? "—"}${item.payment.method ? ` · ${PAYMENT_LABEL[item.payment.method as PaymentMethod] ?? item.payment.method}` : ""}`
                     : `Vence em ${formatDate(item.dueDate)}${item.daysLate > 0 ? ` · atrasada há ${item.daysLate} dia(s)` : item.daysLate === 0 ? " · vence hoje" : ` · em ${-item.daysLate} dia(s)`}`}
@@ -343,7 +323,7 @@ function BillsContent() {
                 {item.status === "pago" ? "Paga" : item.status === "atrasado" ? "Atrasada" : "A pagar"}
               </Badge>
               <span className="w-28 text-right font-semibold tabular-nums">{formatMoney(item.amount)}</span>
-              <div className="flex items-center gap-1">
+              <div className="ml-auto flex items-center gap-1">
                 {item.status !== "pago" ? (
                   <Button size="sm" onClick={() => setPaying(item)}>
                     <CheckCircle2 /> Pagar
@@ -355,9 +335,11 @@ function BillsContent() {
                     </Button>
                   )
                 )}
-                <Button size="icon-sm" variant="ghost" aria-label={`Editar ${item.bill.name}`} onClick={() => setEditing(item.bill)}>
-                  <Pencil />
-                </Button>
+                {(item.bill.category !== "salario" || canRelease) && (
+                  <Button size="icon-sm" variant="ghost" aria-label={`Editar ${item.bill.name}`} onClick={() => setEditing(item.bill)}>
+                    <Pencil />
+                  </Button>
+                )}
               </div>
             </li>
           ))}

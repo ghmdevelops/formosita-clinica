@@ -3,18 +3,19 @@
 import { addDays } from "date-fns";
 import { useMemo, useState } from "react";
 import { useSession } from "@/components/auth-provider";
-import { useList } from "@/hooks/use-realtime";
+import { useList, useValue } from "@/hooks/use-realtime";
 import { isUnpaid } from "@/lib/finance";
 import { toISODate, todayISO } from "@/lib/format";
-import { attends, hasFullAccess } from "@/lib/types";
+import { hasManagement } from "@/lib/permissions";
+import { attends } from "@/lib/types";
 import type { Resource, TimeOff } from "@/lib/agenda-rules";
-import type { Appointment, Client, Member, Procedure, Product } from "@/lib/types";
+import type { Appointment, ClosedMonth, Client, Member, Procedure, Product, SalaryDiscount, Supplier } from "@/lib/types";
 
 const byName = <T extends { name: string }>(items: T[]) =>
   [...items].sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
 
 export function useMembers() {
-  const { base } = useSession();
+  const { base, permissions } = useSession();
   const { data, loading } = useList<Member>(`${base}/members`);
   return useMemo(() => {
     const members = byName(data);
@@ -24,11 +25,13 @@ export function useMembers() {
       loading,
       /** Quem atende clientes (aparece na agenda): membros ativos marcados como "atende". */
       professionals: active.filter(attends),
-      // Quem recebe alertas de gestao (compras, estoque, pagamentos): administrador e gerente.
-      adminIds: active.filter((member) => hasFullAccess(member.role)).map((member) => member.id),
+      // Quem recebe alertas de gestao (compras, estoque, pagamentos): o administrador e as funcoes em que ele ligou a "Gestao".
+      adminIds: active.filter((member) => hasManagement(permissions, member.role)).map((member) => member.id),
+      // Quem aprova ou recusa pedidos (estorno, pagamento, sangria): so o administrador.
+      approverIds: active.filter((member) => member.role === "admin").map((member) => member.id),
       activeIds: active.map((member) => member.id),
     };
-  }, [data, loading]);
+  }, [data, loading, permissions]);
 }
 
 export function useClients() {
@@ -47,6 +50,13 @@ export function useProducts() {
   const { base } = useSession();
   const { data, loading } = useList<Product>(`${base}/products`);
   return { products: useMemo(() => byName(data), [data]), loading };
+}
+
+/** Fornecedores (ativos e arquivados), em ordem de nome. Quem tem o acesso "apoio" nao le (as regras do banco impedem). */
+export function useSuppliers(enabled = true) {
+  const { base } = useSession();
+  const { data, loading } = useList<Supplier>(enabled ? `${base}/suppliers` : null);
+  return { suppliers: useMemo(() => byName(data), [data]), loading };
 }
 
 /** Atendimentos de um dia, em ordem de horario. A consulta usa o indice `date` definido nas regras. */
@@ -92,4 +102,21 @@ export function useResources() {
   const { base } = useSession();
   const { data, loading } = useList<Resource>(`${base}/resources`);
   return { resources: useMemo(() => byName(data), [data]), loading };
+}
+
+/** Meses fechados no Financeiro (ninguem lanca nem estorna neles). `isClosed("2026-11-05")` diz se a data cai num mes fechado. */
+export function useClosedMonths() {
+  const { base } = useSession();
+  const { data, loading } = useValue<Record<string, ClosedMonth>>(`${base}/closedMonths`);
+  return useMemo(() => {
+    const months = data ?? {};
+    return { months, loading, isClosed: (date: string) => !!months[date.slice(0, 7)] };
+  }, [data, loading]);
+}
+
+/** Descontos no salario: a gestao ve os de todos; cada pessoa ve so os proprios (as regras do banco impoem). */
+export function useSalaryDiscounts() {
+  const { base, uid, isAdmin } = useSession();
+  const { data, loading } = useList<SalaryDiscount>(`${base}/salaryDiscounts`, isAdmin ? { limitToLast: 500 } : { orderBy: "memberId", equalTo: uid });
+  return { discounts: data, loading };
 }

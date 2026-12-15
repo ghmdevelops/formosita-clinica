@@ -79,7 +79,7 @@ function ConfirmForm({ clinicId, token }: { clinicId: string; token: string }) {
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       )}
-      <div className="grid gap-1 rounded-2xl border bg-card p-5">
+      <div className="grid gap-1 rounded-2xl border bg-card p-5 break-words">
         <div className="mb-2 flex size-11 items-center justify-center rounded-full bg-accent text-accent-foreground">
           <CalendarCheck className="size-5" />
         </div>

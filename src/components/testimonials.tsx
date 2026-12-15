@@ -25,8 +25,8 @@ export function Testimonials() {
                 <Star key={star} className={cn("size-4", star <= review.rating ? "fill-amber-400 text-amber-400" : "text-muted-foreground/40")} />
               ))}
             </span>
-            {review.comment && <p className="text-sm">“{review.comment}”</p>}
-            <p className="text-xs text-muted-foreground">
+            {review.comment && <p className="text-sm break-words">“{review.comment}”</p>}
+            <p className="text-xs break-words text-muted-foreground">
               {review.name} · {review.procedureName}
             </p>
           </li>

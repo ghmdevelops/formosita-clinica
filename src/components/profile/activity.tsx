@@ -67,7 +67,7 @@ export function ProfileActivity() {
         </Button>
       </div>
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard title="Procedimentos feitos" value={String(done.length)} icon={Sparkles} />
         <StatCard title="Minha comissão" value={formatMoney(commission)} hint={`Sobre ${formatMoney(revenue)} atendidos`} icon={Wallet} tone="success" />
         <StatCard title="Pacotes fechados" value={String(sold.length)} hint={formatMoney(soldTotal)} icon={Package} />

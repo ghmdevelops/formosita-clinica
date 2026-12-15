@@ -35,7 +35,7 @@ export function FinanceLosses({
 
   return (
     <div className="grid gap-4">
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard
           title="Perdido na semana"
           value={formatMoney(weekLost.value)}
@@ -91,8 +91,8 @@ export function FinanceLosses({
                   {lost.items.slice(0, 30).map((item) => (
                     <TableRow key={item.id}>
                       <TableCell className="whitespace-nowrap tabular-nums">{formatDate(item.date, "dd/MM")}</TableCell>
-                      <TableCell className="font-medium">{item.clientName}</TableCell>
-                      <TableCell className="hidden sm:table-cell">{item.procedureName}</TableCell>
+                      <TableCell className="font-medium whitespace-normal [overflow-wrap:anywhere]">{item.clientName}</TableCell>
+                      <TableCell className="hidden whitespace-normal [overflow-wrap:anywhere] sm:table-cell">{item.procedureName}</TableCell>
                       <TableCell>
                         <StatusBadge status={item.status} />
                       </TableCell>
@@ -133,7 +133,7 @@ export function FinanceLosses({
                   {stock.losses.slice(0, 40).map((row) => (
                     <TableRow key={row.id}>
                       <TableCell className="whitespace-nowrap tabular-nums">{formatDate(row.date, "dd/MM")}</TableCell>
-                      <TableCell className="font-medium">
+                      <TableCell className="font-medium whitespace-normal [overflow-wrap:anywhere]">
                         {row.productName} <span className="text-xs font-normal text-muted-foreground">({row.quantity})</span>
                       </TableCell>
                       <TableCell className="hidden max-w-60 truncate sm:table-cell">{row.reason || "—"}</TableCell>

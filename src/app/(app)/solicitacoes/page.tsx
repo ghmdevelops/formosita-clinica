@@ -18,14 +18,14 @@ import { updateBookingRequest } from "@/lib/actions";
 import { errorMessage } from "@/lib/firebase";
 import { formatDateLong, formatDateTime, formatMoney, formatPhone } from "@/lib/format";
 import { bookingReplyMessage, toE164BR } from "@/lib/sms";
-import { sendSingleSms, smsLink } from "@/lib/sms-client";
+import { openSms } from "@/lib/sms-client";
 import { BOOKING_STATUS_LABEL, type BookingRequest, type BookingStatus, type WithId } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 type Filter = "abertos" | "confirmado" | "recusado";
 
 const STATUS_STYLE: Record<BookingStatus, string> = {
-  novo: "border-primary/30 bg-primary/10",
+  novo: "border-scheduled/35 bg-scheduled/12",
   contatado: "border-warning/40 bg-warning/15",
   confirmado: "border-success/40 bg-success/15",
   recusado: "border-border bg-muted text-muted-foreground",
@@ -39,11 +39,11 @@ function ReplyMenu({ request }: { request: WithId<BookingRequest> }) {
     request.depositAmount ? formatMoney(request.depositAmount) : undefined,
   );
 
-  // Responder ao cliente marca o pedido como "em contato" (se ainda era novo) e executa o canal escolhido.
+  // Responder ao cliente abre o canal escolhido (primeiro, para o celular aceitar abrir o app) e marca o pedido como "em contato" (se ainda era novo).
   async function reply(action: () => unknown) {
     try {
-      if (request.status === "novo") await updateBookingRequest(session, request.id, { status: "contatado" });
       await action();
+      if (request.status === "novo") await updateBookingRequest(session, request.id, { status: "contatado" });
     } catch (error) {
       toast.error(errorMessage(error));
     }
@@ -57,19 +57,7 @@ function ReplyMenu({ request }: { request: WithId<BookingRequest> }) {
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
-        <DropdownMenuItem
-          onSelect={() =>
-            reply(async () => {
-              const outcome = await sendSingleSms(session, "cliente", request.phone, text);
-              toast.success(outcome === "enviado" ? "SMS enviado." : "Sem SMS automático ativado: abrimos o WhatsApp com a mensagem pronta (e copiamos o texto). É só enviar.");
-            })
-          }
-        >
-          SMS pelo sistema
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => reply(() => (window.location.href = smsLink(request.phone, text)))}>
-          SMS pelo meu celular
-        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => reply(() => openSms(request.phone, text))}>SMS pelo meu celular</DropdownMenuItem>
         <DropdownMenuItem
           onSelect={() =>
             reply(() =>
@@ -104,7 +92,7 @@ export default function RequestsPage() {
     <>
       <PageHeader
         title="Solicitações"
-        description="Pedidos feitos pelos clientes na página de agendamento. Entre em contato para confirmar e combinar o sinal de reserva."
+        description={`Pedidos feitos pelos clientes na página de agendamento. Entre em contato para confirmar e combinar o sinal de reserva.${session.clinic.onlineInstant ? " Na faixa de marcação na hora (Configurações), os agendamentos não passam por aqui: já aparecem na Agenda." : ""}`}
       />
 
       <Tabs value={filter} onValueChange={(value) => setFilter(value as Filter)}>
@@ -134,7 +122,7 @@ export default function RequestsPage() {
           {visible.map((request) => (
             <Card key={request.id}>
               <CardHeader>
-                <CardTitle className="flex flex-wrap items-center gap-2">
+                <CardTitle className="flex flex-wrap items-center gap-2 [overflow-wrap:anywhere]">
                   {request.name}
                   <Badge variant="outline" className={cn(STATUS_STYLE[request.status])}>
                     {BOOKING_STATUS_LABEL[request.status]}
@@ -144,10 +132,10 @@ export default function RequestsPage() {
                 <p className="text-xs text-muted-foreground">Pedido em {formatDateTime(request.createdAt)}</p>
               </CardHeader>
               <CardContent className="grid gap-2 text-sm">
-                <p>
+                <p className="break-words">
                   <strong>{request.procedureName}</strong> · {request.durationMin} min · {formatMoney(request.price)}
                 </p>
-                <p>
+                <p className="break-words">
                   <span className="first-letter:uppercase">{formatDateLong(request.date)}</span> às <strong>{request.start}</strong>
                   {request.professionalName && <span className="text-muted-foreground"> · com {request.professionalName}</span>}
                 </p>
@@ -156,14 +144,14 @@ export default function RequestsPage() {
                     Sinal sugerido: <strong>{formatMoney(request.depositAmount)}</strong> ({request.depositPct}%), descontado no dia.
                   </p>
                 ) : null}
-                {request.notes && <p className="whitespace-pre-line text-muted-foreground">“{request.notes}”</p>}
-                <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                  <a className="inline-flex items-center gap-1 hover:text-foreground" href={`tel:${toE164BR(request.phone) ?? request.phone}`}>
-                    <Phone className="size-3.5" /> {formatPhone(request.phone)}
+                {request.notes && <p className="break-words whitespace-pre-line text-muted-foreground">“{request.notes}”</p>}
+                <div className="flex min-w-0 flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                  <a className="inline-flex max-w-full items-center gap-1 hover:text-foreground" href={`tel:${toE164BR(request.phone) ?? request.phone}`}>
+                    <Phone className="size-3.5 shrink-0" /> {formatPhone(request.phone)}
                   </a>
                   {request.email && (
-                    <a className="inline-flex items-center gap-1 hover:text-foreground" href={`mailto:${request.email}`}>
-                      <Mail className="size-3.5" /> {request.email}
+                    <a className="inline-flex min-w-0 max-w-full items-center gap-1 [overflow-wrap:anywhere] hover:text-foreground" href={`mailto:${request.email}`}>
+                      <Mail className="size-3.5 shrink-0" /> {request.email}
                     </a>
                   )}
                 </div>

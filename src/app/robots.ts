@@ -1,7 +1,10 @@
 import type { MetadataRoute } from "next";
 import { SITE_URL } from "@/lib/brand";
 
-/** So as paginas publicas (inicio, agendamento, login e cadastro de cliente) entram nos buscadores; a area logada e as APIs, nao. */
+/**
+ * So as paginas publicas com conteudo (inicio, procedimentos, agendamento e privacidade) entram nos buscadores. Login e cadastro de cliente
+ * ficam liberados para rastrear (o Google precisa ler o "noindex" deles); a area logada e as APIs, nao.
+ */
 export default function robots(): MetadataRoute.Robots {
   return {
     rules: {
@@ -20,6 +23,7 @@ export default function robots(): MetadataRoute.Robots {
         "/procedimentos",
         "/estoque",
         "/compras",
+        "/fornecedores",
         "/financeiro",
         "/avisos",
         "/pendencias",

@@ -1,6 +1,6 @@
 "use client";
 
-import { Copy, Link2, Send, Trash2, UserPlus } from "lucide-react";
+import { Copy, Link2, Pencil, Send, Trash2, UserPlus } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { useSession } from "@/components/auth-provider";
@@ -8,6 +8,7 @@ import { Hint } from "@/components/hint";
 import { Field, LoadingBlock, PageHeader, PhoneInput, ReleaseOnly, Spinner } from "@/components/shared";
 import { AccountsPanel } from "@/components/team/accounts-panel";
 import { DeleteMemberButton } from "@/components/team/delete-member";
+import { MemberDialog } from "@/components/team/member-dialog";
 import { UserAvatar } from "@/components/user-avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -20,18 +21,20 @@ import { useMembers } from "@/hooks/use-clinic";
 import { useList } from "@/hooks/use-realtime";
 import { addMember, createInvite, logAudit, mergeMember, patchItem, revokeInvite } from "@/lib/actions";
 import { errorMessage } from "@/lib/firebase";
-import { formatDate, formatDateTime, formatPhone, todayISO } from "@/lib/format";
+import { formatDate, formatDateTime, formatMoney, formatPhone, todayISO } from "@/lib/format";
+import { findSalaryBill } from "@/lib/payroll";
+import { hasManagement } from "@/lib/permissions";
 import { inviteMessage, inviteUrl, isValidPhone } from "@/lib/sms";
-import { appOrigin, sendSingleSms } from "@/lib/sms-client";
+import { appOrigin, openSms } from "@/lib/sms-client";
 import {
   JOB_TITLES,
   ROLE_HELP,
   ROLE_LABEL,
   attends,
   defaultAttends,
-  hasFullAccess,
   jobPreset,
   memberTitle,
+  type Bill,
   type Invite,
   type Member,
   type Role,
@@ -119,6 +122,9 @@ function TeamContent() {
   const { base, uid, clinic } = session;
   const { members, loading } = useMembers();
   const { data: invites } = useList<Pick<Invite, "role" | "jobTitle" | "name" | "email" | "phone" | "createdAt" | "expiresAt">>(`${base}/invites`);
+  // Contas da empresa: o salario de cada pessoa fica na conta "Salario" dela (so a gestao le).
+  const { data: bills } = useList<Bill>(`${base}/bills`);
+  const [sheet, setSheet] = useState<{ member: WithId<Member>; tab: "dados" | "salario" } | null>(null);
   const [inviteTitle, setInviteTitle] = useState("");
   const [inviteRole, setInviteRole] = useState<Role>("profissional");
   const [person, setPerson] = useState({ name: "", phone: "", email: "", birthDate: "" });
@@ -164,10 +170,9 @@ function TeamContent() {
     }
   }
 
-  async function smsInvite(code: string, who: { name?: string; phone: string; email?: string }, jobTitle?: string) {
+  function smsInvite(code: string, who: { name?: string; phone: string; email?: string }, jobTitle?: string) {
     const link = inviteUrl(appOrigin(), code, who);
-    const outcome = await sendSingleSms(session, "convite", who.phone, inviteMessage(clinic.name, who.name ?? "", link, jobTitle));
-    toast.success(outcome === "enviado" ? "Convite enviado por SMS." : "Sem SMS automático ativado: abrimos o WhatsApp com a mensagem pronta (e copiamos o texto). É só enviar.");
+    openSms(who.phone, inviteMessage(clinic.name, who.name ?? "", link, jobTitle));
   }
 
   /**
@@ -189,7 +194,7 @@ function TeamContent() {
       } else {
         const who = { name: person.name, phone: person.phone, email: person.email };
         const code = await createInvite(session, inviteRole, title, { ...who, memberId });
-        if (mode === "sms") await smsInvite(code, who, title || undefined);
+        if (mode === "sms") smsInvite(code, who, title || undefined);
         else await copy(inviteUrl(appOrigin(), code, who), "Funcionário adicionado e link de acesso copiado.");
       }
       setPerson({ name: "", phone: "", email: "", birthDate: "" });
@@ -206,7 +211,7 @@ function TeamContent() {
     try {
       const who = { name: member.name, phone: member.phone ?? "", email: member.email };
       const code = await createInvite(session, member.role, member.jobTitle ?? "", { ...who, memberId: member.id });
-      if (member.phone && isValidPhone(member.phone)) await smsInvite(code, who, member.jobTitle);
+      if (member.phone && isValidPhone(member.phone)) smsInvite(code, who, member.jobTitle);
       else await copy(inviteUrl(appOrigin(), code, who), "Link de acesso copiado. Envie para a pessoa criar a senha.");
     } catch (error) {
       toast.error(errorMessage(error));
@@ -243,8 +248,8 @@ function TeamContent() {
           <CardDescription>
             Preencha os dados e clique em <strong>Adicionar funcionário</strong>. O acesso ao sistema é opcional.
             <Hint>
-              A pessoa já entra na equipe, na agenda e nas comissões. Para dar acesso ao sistema, envie o convite agora ou depois (por SMS, se o provedor estiver
-              ativado, ou pelo WhatsApp): ela cria a própria senha. O convite vale 7 dias.
+              A pessoa já entra na equipe, na agenda e nas comissões. Para dar acesso ao sistema, envie o convite agora ou depois (por SMS, pelo app de mensagens
+              do seu celular): ela cria a própria senha. O convite vale 7 dias.
             </Hint>
           </CardDescription>
         </CardHeader>
@@ -293,10 +298,20 @@ function TeamContent() {
             <Button onClick={() => addEmployee("add")} disabled={creating !== null}>
               {creating === "add" ? <Spinner /> : <UserPlus />} Adicionar funcionário
             </Button>
-            <Button variant="outline" onClick={() => addEmployee("sms")} disabled={creating !== null}>
-              {creating === "sms" ? <Spinner /> : <Send />} Adicionar e enviar acesso (SMS ou WhatsApp)
+            <Button
+              variant="outline"
+              className="max-sm:h-auto max-sm:min-h-8 max-sm:py-1 max-sm:whitespace-normal"
+              onClick={() => addEmployee("sms")}
+              disabled={creating !== null}
+            >
+              {creating === "sms" ? <Spinner /> : <Send />} Adicionar e enviar acesso por SMS
             </Button>
-            <Button variant="ghost" onClick={() => addEmployee("link")} disabled={creating !== null}>
+            <Button
+              variant="ghost"
+              className="max-sm:h-auto max-sm:min-h-8 max-sm:py-1 max-sm:whitespace-normal"
+              onClick={() => addEmployee("link")}
+              disabled={creating !== null}
+            >
               {creating === "link" ? <Spinner /> : <Link2 />} Adicionar e copiar link de acesso
             </Button>
           </div>
@@ -308,7 +323,7 @@ function TeamContent() {
                 .map((item) => (
                   <li key={item.id} className="flex flex-wrap items-center gap-2 rounded-lg border px-2.5 py-1.5 text-sm">
                     <code className="font-mono font-semibold tracking-wider">{item.id}</code>
-                    {item.name && <span className="font-medium">{item.name}</span>}
+                    {item.name && <span className="min-w-0 font-medium break-words">{item.name}</span>}
                     <Badge variant="secondary">{item.jobTitle || ROLE_LABEL[item.role]}</Badge>
                     <span className="text-xs text-muted-foreground">
                       Acesso: {ROLE_LABEL[item.role]} · {item.expiresAt < now ? "Expirado" : `expira em ${formatDateTime(item.expiresAt)}`}
@@ -319,11 +334,7 @@ function TeamContent() {
                           variant="ghost"
                           size="icon-sm"
                           aria-label="Reenviar SMS"
-                          onClick={() =>
-                            smsInvite(item.id, { name: item.name, phone: item.phone as string, email: item.email }, item.jobTitle).catch((error) =>
-                              toast.error(errorMessage(error)),
-                            )
-                          }
+                          onClick={() => smsInvite(item.id, { name: item.name, phone: item.phone as string, email: item.email }, item.jobTitle)}
                         >
                           <Send />
                         </Button>
@@ -376,6 +387,7 @@ function TeamContent() {
                 <TableHead>Na agenda</TableHead>
                 <TableHead>Envia pendências</TableHead>
                 <TableHead>Comissão</TableHead>
+                <TableHead>Salário</TableHead>
                 <TableHead>Ativo</TableHead>
                 <TableHead className="w-0">
                   <span className="sr-only">Excluir</span>
@@ -406,8 +418,11 @@ function TeamContent() {
                         {member.email}
                         {member.birthDate ? `${member.email ? " · " : ""}nasc. ${formatDate(member.birthDate)}` : ""}
                       </span>
+                      <Button variant="link" size="sm" className="h-auto p-0 text-xs" onClick={() => setSheet({ member, tab: "dados" })}>
+                        <Pencil /> Editar ficha
+                      </Button>
                       {member.noLogin && (
-                        <Button variant="link" size="sm" className="h-auto p-0 text-xs" disabled={busyMember !== null} onClick={() => inviteExisting(member)}>
+                        <Button variant="link" size="sm" className="ml-3 h-auto p-0 text-xs" disabled={busyMember !== null} onClick={() => inviteExisting(member)}>
                           {busyMember === member.id ? <Spinner /> : <Send />} Enviar convite de acesso
                         </Button>
                       )}
@@ -466,8 +481,8 @@ function TeamContent() {
                     </TableCell>
                     <TableCell>
                       <Switch
-                        checked={hasFullAccess(member.role) || member.canAssign === true}
-                        disabled={hasFullAccess(member.role)}
+                        checked={hasManagement(session.permissions, member.role) || member.canAssign === true}
+                        disabled={hasManagement(session.permissions, member.role)}
                         aria-label={`${member.name} pode enviar pendências`}
                         onCheckedChange={(value) =>
                           patch(
@@ -490,6 +505,16 @@ function TeamContent() {
                       )}
                     </TableCell>
                     <TableCell>
+                      {(() => {
+                        const salary = findSalaryBill(bills, member.id);
+                        return (
+                          <Button variant="outline" size="sm" aria-label={`Salário de ${member.name}`} onClick={() => setSheet({ member, tab: "salario" })}>
+                            {salary ? `${formatMoney(salary.amount)} · dia ${salary.dueDay ?? "—"}` : "Definir salário"}
+                          </Button>
+                        );
+                      })()}
+                    </TableCell>
+                    <TableCell>
                       <Switch
                         checked={member.active}
                         disabled={locked}
@@ -510,6 +535,17 @@ function TeamContent() {
             </TableBody>
           </Table>
         </div>
+      )}
+
+      {sheet && (
+        <MemberDialog
+          key={`${sheet.member.id}-${sheet.tab}`}
+          member={members.find((item) => item.id === sheet.member.id) ?? sheet.member}
+          bills={bills}
+          locked={sheet.member.id === uid || sheet.member.id === clinic.ownerId}
+          tab={sheet.tab}
+          onClose={() => setSheet(null)}
+        />
       )}
     </>
   );

@@ -9,6 +9,7 @@ import {
   Clock,
   CreditCard,
   Download,
+  Hourglass,
   Plus,
   Scale,
   Wallet,
@@ -16,6 +17,7 @@ import {
 import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
+import { ASKED_MESSAGE, useAskApproval } from "@/components/approvals/ask-approval";
 import { useSession } from "@/components/auth-provider";
 import {
   AdminOnly,
@@ -35,6 +37,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AccountantReport } from "@/components/finance/accountant-report";
+import { CashCard } from "@/components/finance/cash-card";
+import { MonthClosing } from "@/components/finance/month-closing";
+import { OwnerSummary } from "@/components/finance/owner-summary";
 import { ReverseButton } from "@/components/finance/reverse-button";
 import { CashFlowProjection } from "@/components/finance/cashflow";
 import { ReceiptButton } from "@/components/payments/receipt-picker";
@@ -43,9 +48,10 @@ import { FinanceOverview } from "@/components/finance/overview";
 import { ProcedureProfitability } from "@/components/finance/profitability";
 import { InsightsList } from "@/components/finance/insights";
 import { useAppointmentsBetween } from "@/hooks/use-clinic";
+import { useApprovals } from "@/hooks/use-approvals";
 import { useFinanceData } from "@/hooks/use-finance";
 import { useList } from "@/hooks/use-realtime";
-import { patchItem, saveItem } from "@/lib/actions";
+import { recordTransaction, settleTransaction } from "@/lib/actions";
 import { amountRemaining, earningsByProfessional, summarize } from "@/lib/finance";
 import { errorMessage } from "@/lib/firebase";
 import { downloadCsv, formatDate, formatDateTime, formatInstallments, formatMoney, monthLabel, monthRange, shiftMonth, todayISO } from "@/lib/format";
@@ -55,6 +61,7 @@ import {
   type Transaction,
   type TransactionStatus,
   type TransactionType,
+  type WithId,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -77,6 +84,8 @@ function TransactionForm({ onDone }: { onDone: () => void }) {
     method: "pix" as PaymentMethod,
   }));
   const [pending, setPending] = useState(false);
+  const { needs, ask } = useAskApproval();
+  const mustAsk = form.type === "despesa" && form.status === "pago" && needs(form.amount);
   const set = (patch: Partial<typeof form>) => setForm((prev) => ({ ...prev, ...patch }));
 
   async function submit(event: React.FormEvent) {
@@ -87,9 +96,14 @@ function TransactionForm({ onDone }: { onDone: () => void }) {
     }
     setPending(true);
     try {
-      const data: Transaction = { ...form, description: form.description.trim(), createdBy: session.uid, createdAt: Date.now() };
-      await saveItem(`${session.base}/transactions`, null, data);
-      toast.success("Lançamento registrado.");
+      const input = { ...form, description: form.description.trim() };
+      if (mustAsk) {
+        await ask({ type: "despesa", amount: form.amount, title: input.description, payload: { kind: "lancamento", category: form.category, date: form.date, method: form.method } });
+        toast.success(ASKED_MESSAGE);
+      } else {
+        await recordTransaction(session, input);
+        toast.success("Lançamento registrado.");
+      }
       onDone();
     } catch (error) {
       toast.error(errorMessage(error));
@@ -106,9 +120,9 @@ function TransactionForm({ onDone }: { onDone: () => void }) {
         </TabsList>
       </Tabs>
       <Field label="Descrição">
-        {(id) => <Input id={id} required value={form.description} onChange={(e) => set({ description: e.target.value })} />}
+        {(id) => <Input id={id} required maxLength={200} value={form.description} onChange={(e) => set({ description: e.target.value })} />}
       </Field>
-      <div className="grid grid-cols-2 gap-4">
+      <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Valor">{(id) => <MoneyInput id={id} required value={form.amount} onChange={(amount) => set({ amount })} />}</Field>
         <Field label="Data">{(id) => <Input id={id} type="date" required value={form.date} onChange={(e) => set({ date: e.target.value })} />}</Field>
         <Field label="Categoria">
@@ -161,7 +175,7 @@ function TransactionForm({ onDone }: { onDone: () => void }) {
         <Button type="button" variant="outline" onClick={onDone}>
           Cancelar
         </Button>
-        <SubmitButton pending={pending}>Lançar</SubmitButton>
+        <SubmitButton pending={pending}>{mustAsk ? "Pedir aprovação" : "Lançar"}</SubmitButton>
       </DialogFooter>
     </form>
   );
@@ -194,11 +208,22 @@ function FinanceContent() {
   const earnings = earningsByProfessional(appointments.data);
   const totalCommission = earnings.reduce((sum, row) => sum + row.commission, 0);
 
-  const act = (action: Promise<unknown>, message: string) =>
-    action.then(
-      () => toast.success(message),
-      (error) => toast.error(errorMessage(error)),
-    );
+  // Quitar: despesa acima do limite de aprovacao vira pedido (o administrador aprova); o resto quita na hora.
+  const { needs, ask } = useAskApproval();
+  const approvals = useApprovals();
+  async function settle(item: WithId<Transaction>) {
+    try {
+      if (item.type === "despesa" && needs(item.amount)) {
+        await ask({ type: "despesa", amount: item.amount, title: item.description, targetId: item.id, payload: { kind: "quitar" } });
+        toast.success(ASKED_MESSAGE);
+      } else {
+        await settleTransaction(session, item);
+        toast.success("Lançamento quitado.");
+      }
+    } catch (error) {
+      toast.error(errorMessage(error));
+    }
+  }
 
   function exportCsv() {
     downloadCsv(`financeiro-${month}.csv`, [
@@ -237,6 +262,8 @@ function FinanceContent() {
         {finance.loading ? <LoadingBlock /> : <InsightsList insights={finance.insights} />}
       </section>
 
+      <CashCard />
+
       <div className="flex items-center gap-1">
         <Button variant="outline" size="icon-lg" onClick={() => setMonth(shiftMonth(month, -1))} aria-label="Mês anterior">
           <ChevronLeft />
@@ -247,7 +274,9 @@ function FinanceContent() {
         </Button>
       </div>
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+      <MonthClosing month={month} />
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <StatCard title="Receitas recebidas" value={formatMoney(summary.income)} icon={ArrowUpCircle} tone="success" />
         <StatCard title="Despesas pagas" value={formatMoney(summary.expense)} icon={ArrowDownCircle} tone="destructive" />
         <StatCard
@@ -265,6 +294,7 @@ function FinanceContent() {
       <Tabs defaultValue="painel">
         <TabsList className="h-auto! flex-wrap justify-start">
           <TabsTrigger value="painel">Painel</TabsTrigger>
+          <TabsTrigger value="resumo">Resumo do mês</TabsTrigger>
           <TabsTrigger value="lancamentos">Lançamentos</TabsTrigger>
           <TabsTrigger value="comissoes">Comissões e ganhos</TabsTrigger>
           <TabsTrigger value="rentabilidade">Rentabilidade</TabsTrigger>
@@ -283,6 +313,10 @@ function FinanceContent() {
               monthAppointments={appointments.data}
             />
           )}
+        </TabsContent>
+
+        <TabsContent value="resumo">
+          <OwnerSummary month={month} />
         </TabsContent>
 
         <TabsContent value="rentabilidade">
@@ -337,8 +371,8 @@ function FinanceContent() {
                     <TableRow key={item.id}>
                       <TableCell className="whitespace-nowrap tabular-nums">{formatDate(item.date, "dd/MM")}</TableCell>
                       <TableCell>
-                        <span className="line-clamp-2 font-medium whitespace-normal">{item.description || item.category}</span>
-                        <span className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                        <span className="line-clamp-2 font-medium whitespace-normal [overflow-wrap:anywhere]">{item.description || item.category}</span>
+                        <span className="flex flex-wrap items-center gap-1.5 text-xs whitespace-normal text-muted-foreground">
                           {item.category}
                           {item.status === "pendente" && (
                             <Badge variant="outline" className="border-warning/40 bg-warning/15">
@@ -352,7 +386,7 @@ function FinanceContent() {
                           )}
                         </span>
                         {item.reversal && (
-                          <span className="block text-xs text-muted-foreground">
+                          <span className="block text-xs whitespace-normal text-muted-foreground [overflow-wrap:anywhere]">
                             {item.reversal.byName}, {formatDateTime(item.reversal.at)}: {item.reversal.reason}
                           </span>
                         )}
@@ -373,17 +407,20 @@ function FinanceContent() {
                         {item.type === "receita" ? "+" : "−"} {formatMoney(item.amount)}
                       </TableCell>
                       <TableCell>
-                        <div className="flex justify-end gap-1">
+                        <div className="flex flex-wrap justify-end gap-1">
                           {item.receipt && <ReceiptButton transactionId={item.id} />}
-                          {item.status === "pendente" && (
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              onClick={() => act(patchItem(`${base}/transactions/${item.id}`, { status: "pago" }), "Lançamento quitado.")}
-                            >
-                              <Check /> <span className="hidden sm:inline">Quitar</span>
-                            </Button>
-                          )}
+                          {item.status === "pendente" &&
+                            (approvals.openFor("despesa", item.id) ? (
+                              <Button variant="outline" size="sm" asChild>
+                                <Link href="/aprovacoes" title="Pedido de aprovação em andamento">
+                                  <Hourglass /> <span className="hidden sm:inline">Em aprovação</span>
+                                </Link>
+                              </Button>
+                            ) : (
+                              <Button variant="outline" size="sm" onClick={() => settle(item)}>
+                                <Check /> <span className="hidden sm:inline">{item.type === "despesa" && needs(item.amount) ? "Pedir aprovação" : "Quitar"}</span>
+                              </Button>
+                            ))}
                           {item.status !== "estornado" && <ReverseButton transaction={item} />}
                         </div>
                       </TableCell>
@@ -412,7 +449,7 @@ function FinanceContent() {
                 <TableBody>
                   {earnings.map((row) => (
                     <TableRow key={row.professionalId}>
-                      <TableCell className="font-medium">{row.professionalName}</TableCell>
+                      <TableCell className="font-medium whitespace-normal [overflow-wrap:anywhere]">{row.professionalName}</TableCell>
                       <TableCell className="text-right tabular-nums">{row.count}</TableCell>
                       <TableCell className="text-right tabular-nums">{formatMoney(row.revenue)}</TableCell>
                       <TableCell className="text-right font-medium tabular-nums">{formatMoney(row.commission)}</TableCell>

@@ -1,6 +1,6 @@
 "use client";
 
-import { Eye, EyeOff, Loader2, type LucideIcon } from "lucide-react";
+import { Eye, EyeOff, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { useId, useState } from "react";
 import {
@@ -19,6 +19,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useSession } from "@/components/auth-provider";
+import { BrandLoader, BrandSplash, MiniLoader } from "@/components/brand-loader";
 import { formatPhone, parseMoney } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -34,30 +35,29 @@ export function PageHeader({
   return (
     <div className="flex flex-wrap items-end justify-between gap-3">
       <div className="min-w-0">
-        <h1 className="font-heading text-2xl font-semibold tracking-tight">{title}</h1>
-        {description && <p className="text-sm text-muted-foreground">{description}</p>}
+        <h1 className="font-heading text-2xl font-semibold tracking-tight break-words">{title}</h1>
+        {description && <p className="text-sm break-words text-muted-foreground">{description}</p>}
       </div>
-      {children && <div className="flex flex-wrap items-center gap-2">{children}</div>}
+      {children && <div className="flex min-w-0 flex-wrap items-center gap-2">{children}</div>}
     </div>
   );
 }
 
+/** Carregando pequeno (dentro de botoes e linhas): a flor da marca com as petalas se acendendo em sequencia. */
 export function Spinner({ className }: { className?: string }) {
-  return <Loader2 className={cn("size-4 animate-spin", className)} aria-label="Carregando" />;
+  return <MiniLoader className={className} />;
 }
 
+/** Tela cheia de carregamento: a flor da marca desabrocha sobre um brilho, com o nome da marca. */
 export function FullScreenSpinner() {
-  return (
-    <div className="flex flex-1 items-center justify-center p-6 text-primary">
-      <Spinner className="size-6" />
-    </div>
-  );
+  return <BrandSplash />;
 }
 
+/** Carregando um bloco da tela (lista, quadro): a flor da marca desabrocha. */
 export function LoadingBlock() {
   return (
-    <div className="flex justify-center py-16 text-muted-foreground">
-      <Spinner className="size-6" />
+    <div className="flex justify-center py-16">
+      <BrandLoader className="size-14" />
     </div>
   );
 }
@@ -78,8 +78,8 @@ export function EmptyState({
       <div className="flex size-11 items-center justify-center rounded-full bg-accent text-accent-foreground">
         <Icon className="size-5" />
       </div>
-      <p className="font-medium">{title}</p>
-      {description && <p className="max-w-sm text-sm text-muted-foreground">{description}</p>}
+      <p className="font-medium wrap-anywhere">{title}</p>
+      {description && <p className="max-w-sm text-sm wrap-anywhere text-muted-foreground">{description}</p>}
       {children && <div className="mt-2 flex flex-wrap justify-center gap-2">{children}</div>}
     </div>
   );
@@ -107,12 +107,12 @@ export function StatCard({
   return (
     <Card size="sm">
       <CardContent className="flex items-center gap-3">
-        <div className={cn("flex size-10 shrink-0 items-center justify-center rounded-lg", tones[tone])}>
+        <div className={cn("flex size-11 shrink-0 items-center justify-center rounded-2xl", tones[tone])}>
           <Icon className="size-5" />
         </div>
         <div className="min-w-0">
           <p className="truncate text-xs text-muted-foreground">{title}</p>
-          <p className="truncate text-lg font-semibold tabular-nums">{value}</p>
+          <p className="truncate text-xl font-semibold tracking-tight tabular-nums">{value}</p>
           {hint && <p className="truncate text-xs text-muted-foreground">{hint}</p>}
         </div>
       </CardContent>
@@ -134,7 +134,7 @@ export function Field({
 }) {
   const id = useId();
   return (
-    <div className={cn("grid gap-1.5", className)}>
+    <div className={cn("grid min-w-0 gap-1.5", className)}>
       <Label htmlFor={id}>{label}</Label>
       {children(id)}
       {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
@@ -169,11 +169,13 @@ export function MoneyInput({
   value,
   onChange,
   required,
+  disabled,
 }: {
   id?: string;
   value: number;
   onChange: (cents: number) => void;
   required?: boolean;
+  disabled?: boolean;
 }) {
   const [text, setText] = useState(() => (value ? (value / 100).toFixed(2).replace(".", ",") : ""));
   return (
@@ -187,6 +189,7 @@ export function MoneyInput({
         placeholder="0,00"
         className="pl-9"
         required={required}
+        disabled={disabled}
         value={text}
         onChange={(event) => {
           setText(event.target.value);
@@ -235,11 +238,11 @@ export function ConfirmDialog({
 export function AuthTabs({ active }: { active: "entrar" | "agendar" }) {
   const tab = (selected: boolean) =>
     cn(
-      "flex-1 rounded-lg px-3 py-2 text-center text-sm font-medium transition-colors",
+      "flex-1 rounded-full px-3 py-2 text-center text-sm font-medium transition-colors",
       selected ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
     );
   return (
-    <div className="mb-8 flex rounded-xl bg-muted p-1">
+    <div className="mb-8 flex rounded-full bg-muted p-1">
       <Link href="/login" className={tab(active === "entrar")}>
         Entrar
       </Link>
@@ -305,7 +308,7 @@ export function SubmitButton({
   );
 }
 
-/** Bloqueia telas administrativas para quem nao tem acesso total (admin ou gerente). As regras do banco bloqueiam os dados de qualquer forma. */
+/** Bloqueia telas de gestao para quem nao tem a "Gestao" (o administrador, ou a funcao em que ele ligou). As regras do banco bloqueiam os dados de qualquer forma. */
 export function AdminOnly({ children }: { children: React.ReactNode }) {
   const { isAdmin } = useSession();
   if (!isAdmin) {

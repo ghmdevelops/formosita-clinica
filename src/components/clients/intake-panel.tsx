@@ -16,10 +16,10 @@ import { createIntakeLink, removeItem } from "@/lib/actions";
 import { errorMessage } from "@/lib/firebase";
 import { formatDate, formatDateTime } from "@/lib/format";
 import { intakeMessage, intakeUrl, isValidPhone } from "@/lib/sms";
-import { appOrigin, sendSingleSms } from "@/lib/sms-client";
+import { appOrigin, openSms } from "@/lib/sms-client";
 import type { IntakeLink, WithId } from "@/lib/types";
 
-/** Gera a ficha, monta o link e envia por SMS (ou abre o app de mensagens se nao houver provedor configurado). */
+/** Gera a ficha, monta o link e abre o app de mensagens do celular com o SMS pronto. */
 export function IntakeSendDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const session = useSession();
   const [form, setForm] = useState({ name: "", phone: "", email: "" });
@@ -43,8 +43,7 @@ export function IntakeSendDialog({ open, onOpenChange }: { open: boolean; onOpen
         await navigator.clipboard.writeText(url).catch(() => undefined);
         toast.success("Link copiado. Cole no WhatsApp ou onde preferir.");
       } else {
-        const outcome = await sendSingleSms(session, "cliente", form.phone, intakeMessage(session.clinic.name, form.name, url));
-        toast.success(outcome === "enviado" ? `SMS enviado para ${form.name.split(" ")[0]}.` : "Sem SMS automático ativado: abrimos o WhatsApp com a mensagem pronta (e copiamos o texto). É só enviar.");
+        openSms(form.phone, intakeMessage(session.clinic.name, form.name, url));
       }
       setForm({ name: "", phone: "", email: "" });
       onOpenChange(false);
@@ -100,14 +99,8 @@ export function IntakePanel() {
       (error) => toast.error(errorMessage(error)),
     );
 
-  async function resend(link: WithId<IntakeLink>) {
-    try {
-      const url = intakeUrl(appOrigin(), session.clinicId, link.id);
-      const outcome = await sendSingleSms(session, "cliente", link.phone, intakeMessage(session.clinic.name, link.name, url));
-      toast.success(outcome === "enviado" ? "SMS reenviado." : "Sem SMS automático ativado: abrimos o WhatsApp com a mensagem pronta (e copiamos o texto). É só enviar.");
-    } catch (error) {
-      toast.error(errorMessage(error));
-    }
+  function resend(link: WithId<IntakeLink>) {
+    openSms(link.phone, intakeMessage(session.clinic.name, link.name, intakeUrl(appOrigin(), session.clinicId, link.id)));
   }
 
   return (
@@ -124,9 +117,9 @@ export function IntakePanel() {
           <CardContent className="grid gap-2">
             {received.map((link) => (
               <div key={link.id} className="flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2">
-                <div className="min-w-0 flex-1 text-sm">
-                  <p className="truncate font-medium">{link.response?.name ?? link.name}</p>
-                  <p className="truncate text-xs text-muted-foreground">
+                <div className="min-w-0 grow basis-full text-sm sm:basis-0">
+                  <p className="font-medium break-words sm:truncate">{link.response?.name ?? link.name}</p>
+                  <p className="text-xs break-words text-muted-foreground sm:truncate">
                     {link.response?.phone ?? link.phone}
                     {link.response?.filledAt ? ` · enviada em ${formatDateTime(link.response.filledAt)}` : ""}
                   </p>
@@ -163,7 +156,7 @@ export function IntakePanel() {
           <CardContent className="grid gap-1.5">
             {pendingLinks.map((link) => (
               <div key={link.id} className="flex flex-wrap items-center gap-2 text-sm">
-                <span className="min-w-0 flex-1 truncate">
+                <span className="min-w-0 grow basis-full break-words sm:basis-0 sm:truncate">
                   <span className="font-medium">{link.name}</span>{" "}
                   <span className="text-muted-foreground">
                     · {link.phone} · {link.expiresAt < now ? "expirada" : `vale até ${formatDate(new Date(link.expiresAt).toISOString().slice(0, 10))}`}

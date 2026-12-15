@@ -61,11 +61,11 @@ export function DayChecklist({ appointments, emptyText = "Nenhum atendimento nes
                 onPointerLeave={cancelPress}
                 onPointerCancel={cancelPress}
                 onContextMenu={(event) => event.preventDefault()}
-                className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-left select-none"
+                className="flex min-w-52 flex-1 cursor-pointer flex-wrap items-center gap-x-2.5 gap-y-1 text-left select-none lg:min-w-0 lg:flex-nowrap"
                 aria-label={`Abrir atendimento de ${item.clientName}`}
               >
                 <span className="w-11 shrink-0 font-semibold tabular-nums">{item.start}</span>
-                <span className="min-w-0 flex-1">
+                <span className="min-w-28 flex-1 lg:min-w-0">
                   <span className="block truncate font-medium">{item.clientName}</span>
                   <span className="block truncate text-xs text-muted-foreground">
                     {item.procedureName} · {item.professionalName.split(" ")[0]}

@@ -90,8 +90,8 @@ function AuditContent() {
       <Card>
         <CardContent className="grid gap-3">
           <div className="flex flex-wrap items-end gap-3">
-            <Field label="De">{(id) => <Input id={id} type="date" max={today} className="w-40" value={from} onChange={(event) => setFrom(event.target.value)} />}</Field>
-            <Field label="Até">{(id) => <Input id={id} type="date" max={today} className="w-40" value={to} onChange={(event) => setTo(event.target.value)} />}</Field>
+            <Field label="De" className="w-full sm:w-auto">{(id) => <Input id={id} type="date" max={today} className="sm:w-40" value={from} onChange={(event) => setFrom(event.target.value)} />}</Field>
+            <Field label="Até" className="w-full sm:w-auto">{(id) => <Input id={id} type="date" max={today} className="sm:w-40" value={to} onChange={(event) => setTo(event.target.value)} />}</Field>
             <div className="flex flex-wrap gap-1.5 pb-0.5">
               {[
                 ["Hoje", 0],
@@ -127,7 +127,7 @@ function AuditContent() {
               <Input className="pl-8" placeholder="Buscar no resultado" aria-label="Buscar no resultado" value={text} onChange={(event) => setText(event.target.value)} />
             </div>
             <Select value={area} onValueChange={setArea}>
-              <SelectTrigger className="w-44" aria-label="Filtrar por área">
+              <SelectTrigger className="w-full sm:w-44" aria-label="Filtrar por área">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -140,10 +140,10 @@ function AuditContent() {
               </SelectContent>
             </Select>
             <Select value={user} onValueChange={setUser}>
-              <SelectTrigger className="w-48" aria-label="Filtrar por pessoa">
+              <SelectTrigger className="w-full sm:w-48" aria-label="Filtrar por pessoa">
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent className="max-w-[calc(100vw-2rem)]">
                 <SelectItem value={ALL}>Todas as pessoas</SelectItem>
                 {people.map(([id, name]) => (
                   <SelectItem key={id} value={id}>
@@ -174,8 +174,8 @@ function AuditContent() {
                   {filtered.slice(0, shown).map((row) => (
                     <TableRow key={row.id}>
                       <TableCell className="text-xs whitespace-nowrap text-muted-foreground tabular-nums">{formatDateTime(row.at)}</TableCell>
-                      <TableCell className="font-medium">{row.userName}</TableCell>
-                      <TableCell>
+                      <TableCell className="font-medium whitespace-normal break-words">{row.userName}</TableCell>
+                      <TableCell className="whitespace-normal break-words">
                         <span className="flex flex-wrap items-center gap-1.5">
                           <Badge variant="secondary">{row.area ?? "Outros"}</Badge>
                           <span>{row.action}</span>
@@ -183,7 +183,7 @@ function AuditContent() {
                         <span className="block text-sm text-muted-foreground">{row.target}</span>
                         {row.detail && <span className="block text-xs text-muted-foreground md:hidden">{row.detail}</span>}
                       </TableCell>
-                      <TableCell className="hidden max-w-80 text-xs text-muted-foreground md:table-cell">{row.detail ?? "—"}</TableCell>
+                      <TableCell className="hidden max-w-80 text-xs whitespace-normal break-words text-muted-foreground md:table-cell">{row.detail ?? "—"}</TableCell>
                     </TableRow>
                   ))}
                 </TableBody>

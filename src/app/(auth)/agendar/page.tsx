@@ -1,8 +1,8 @@
 "use client";
 
 import { parseISO } from "date-fns";
-import { push, ref, serverTimestamp, set } from "firebase/database";
-import { CalendarCheck, CircleAlert, CircleCheck } from "lucide-react";
+import { push, ref, serverTimestamp, set, update } from "firebase/database";
+import { CalendarCheck, CalendarPlus, CircleAlert, CircleCheck, Clock3 } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
@@ -15,12 +15,15 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { useNow } from "@/hooks/use-now";
 import { useValue } from "@/hooks/use-realtime";
 import { sendChatMessage } from "@/lib/actions";
-import { POLICY_VERSION } from "@/lib/brand";
+import { CLINIC_ADDRESS, POLICY_VERSION } from "@/lib/brand";
 import { useClinic } from "@/lib/clinic-context";
 import { errorMessage, firebase } from "@/lib/firebase";
-import { formatDateLong, formatMoney, nowTime, todayISO } from "@/lib/format";
+import { downloadFile, formatDateLong, formatMoney } from "@/lib/format";
+import { appointmentIcs } from "@/lib/ics";
+import { describeWindow, inWindow, instantMode, notBeforeFor, spClock, spNow } from "@/lib/online-booking";
 import { timeOffRanges } from "@/lib/agenda-rules";
 import { addMinutes, availableStarts, rangesFromLockKeys } from "@/lib/schedule";
 import { isValidPhone } from "@/lib/sms";
@@ -32,12 +35,23 @@ import { SOURCE_OPTIONS, type Account, type PublicBooking } from "@/lib/types";
 const ANY = "__qualquer__";
 
 interface Sent {
+  /** "pedido": a recepcao confirma por contato. "marcado": o horario ja ficou reservado (marcacao na hora, fora do expediente). */
+  kind: "pedido" | "marcado";
   procedureName: string;
   date: string;
   start: string;
+  end?: string;
+  professionalName?: string;
   depositAmount: number;
   depositPct: number;
+  /** Token do link de /confirmar (marcado na hora): confirmar, remarcar ou cancelar depois. */
+  manageToken?: string;
+  appointmentId?: string;
+  /** Por que a tentativa de marcar na hora virou pedido normal. */
+  notice?: string;
 }
+
+const FALLBACK_NOTICE = "Não foi possível marcar na hora agora. Enviamos como pedido e a clínica confirma por contato.";
 
 function BookingForm({ clinicId, defaultSource, defaultProcedure }: { clinicId: string; defaultSource: string; defaultProcedure: string }) {
   const { user, profile, member } = useAuth();
@@ -46,8 +60,10 @@ function BookingForm({ clinicId, defaultSource, defaultProcedure }: { clinicId: 
   const signedClient = !!user && !!profile && !member && profile.clinicId === clinicId;
   const account = useValue<Account>(signedClient && user ? `clinics/${clinicId}/accounts/${user.uid}` : null);
 
-  const [today] = useState(todayISO);
-  const [notBeforeToday] = useState(() => addMinutes(nowTime(), 60));
+  // Hora de Sao Paulo (a da clinica), atualizada de tempos em tempos: a marcacao na hora depende dela.
+  const nowMs = useNow();
+  const now = spNow(nowMs);
+  const today = now.date;
   const [procedureId, setProcedureId] = useState(defaultProcedure);
   const [source, setSource] = useState(defaultSource);
   const [professionalId, setProfessionalId] = useState("");
@@ -74,6 +90,9 @@ function BookingForm({ clinicId, defaultSource, defaultProcedure }: { clinicId: 
   const procedure = procedures.find((item) => item.id === procedureId);
   const candidates = professionalId ? professionals.filter((item) => item.id === professionalId) : professionals;
   const open = !date || !info?.workDays || info.workDays.includes(parseISO(date).getDay());
+  // Marcacao na hora: so dentro da faixa que a clinica escolheu (e nunca em procedimento "so por pedido"). A rota confere de novo.
+  const mode = instantMode({ window: info?.instant, requestOnly: procedure?.requestOnly, date, now });
+  const instant = mode.instant;
   const depositPct = info?.depositPct ?? 0;
   const deposit = procedure && depositPct > 0 ? Math.round((procedure.price * depositPct) / 100) : 0;
 
@@ -92,7 +111,7 @@ function BookingForm({ clinicId, defaultSource, defaultProcedure }: { clinicId: 
                   ...timeOffRanges((info.timeOff ?? []).map((off) => ({ ...off, kind: "bloqueio" as const })), item.id, date),
                   ...(procedure.resourceIds ?? []).flatMap((resourceId) => rangesFromLockKeys(Object.keys(resourceSlots.data?.[resourceId] ?? {}))),
                 ],
-                notBefore: date === today ? notBeforeToday : undefined,
+                notBefore: notBeforeFor(date, now),
               }),
             ),
           ),
@@ -138,6 +157,111 @@ function BookingForm({ clinicId, defaultSource, defaultProcedure }: { clinicId: 
     setJoiningWaitlist(false);
   }
 
+  /** Pedido normal: fica em Solicitacoes e a recepcao confirma por contato. */
+  async function sendRequest(notice?: string) {
+    if (!procedure || !chosenStart) return;
+    const chosen = professionals.find((item) => item.id === professionalId);
+    const request = {
+      name: name.trim(),
+      phone: phone.trim(),
+      ...(email.trim() ? { email: email.trim() } : {}),
+      ...(notes.trim() ? { notes: notes.trim() } : {}),
+      ...(source ? { source } : {}),
+      ...(signedClient && user ? { clientUid: user.uid } : {}),
+      procedureId: procedure.id,
+      procedureName: procedure.name,
+      durationMin: procedure.durationMin,
+      price: procedure.price,
+      ...(chosen ? { professionalId: chosen.id, professionalName: chosen.name } : {}),
+      date,
+      start: chosenStart,
+      end: addMinutes(chosenStart, procedure.durationMin),
+      ...(deposit > 0 ? { depositPct, depositAmount: deposit } : {}),
+      consentVersion: POLICY_VERSION,
+      status: "novo",
+      // O servidor carimba a hora: as regras exigem que createdAt seja o horario real do banco.
+      createdAt: serverTimestamp(),
+    };
+    const requestRef = push(ref(firebase().db, `clinics/${clinicId}/bookingRequests`));
+    const paths: Record<string, unknown> = { [`clinics/${clinicId}/bookingRequests/${requestRef.key}`]: request };
+    // Cliente logado: o pedido tambem aparece no portal dele, para acompanhar a resposta da clinica.
+    if (signedClient && user) {
+      paths[`clinics/${clinicId}/portal/${user.uid}/requests/${requestRef.key}`] = {
+        procedureName: procedure.name,
+        ...(chosen ? { professionalName: chosen.name } : {}),
+        date,
+        start: chosenStart,
+        status: "novo",
+        createdAt: serverTimestamp(),
+      };
+    }
+    try {
+      await update(ref(firebase().db), paths);
+    } catch (cause) {
+      // Regras antigas (ainda sem o resumo no portal): grava so o pedido, que e o que importa.
+      if (!/permission[_ ]denied/i.test(String((cause as Error).message)) || Object.keys(paths).length === 1) throw cause;
+      await set(requestRef, request);
+    }
+    if (signedClient && user) {
+      // O pedido tambem aparece na conversa do cliente com a clinica (falha aqui nao desfaz o pedido).
+      const text = `Pedido de agendamento: ${procedure.name} em ${date.split("-").reverse().join("/")} às ${chosenStart}.`;
+      await sendChatMessage(`clinics/${clinicId}`, user.uid, "cliente", { uid: user.uid, name: name.trim() }, name.trim(), text).catch(() => undefined);
+    }
+    setSent({ kind: "pedido", procedureName: procedure.name, date, start: chosenStart, depositAmount: deposit, depositPct, ...(notice ? { notice } : {}) });
+  }
+
+  /**
+   * Marcacao na hora: a rota /api/book confere (faixa do dia, horario livre, profissional) e reserva. Devolve null quando terminou
+   * (marcado, ou um erro que a pessoa precisa ver) e o texto do motivo quando nao deu para marcar na hora e vale o pedido normal.
+   */
+  async function bookNow(): Promise<string | null> {
+    if (!procedure || !chosenStart) return null;
+    const token = signedClient && user ? await user.getIdToken().catch(() => "") : "";
+    const response = await fetch("/api/book", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify({
+        clinicId,
+        procedureId: procedure.id,
+        professionalId,
+        date,
+        start: chosenStart,
+        name: name.trim(),
+        phone: phone.trim(),
+        email: email.trim(),
+        notes: notes.trim(),
+        source,
+        consentVersion: POLICY_VERSION,
+      }),
+    }).catch(() => null);
+    const body = (await response?.json().catch(() => null)) as {
+      ok?: boolean;
+      code?: string;
+      message?: string;
+      booking?: { appointmentId: string; procedureName: string; professionalName: string; date: string; start: string; end: string; depositAmount: number; depositPct: number; manageToken: string };
+    } | null;
+
+    if (response?.ok && body?.ok && body.booking) {
+      const booked = body.booking;
+      setSent({ kind: "marcado", procedureName: booked.procedureName, date: booked.date, start: booked.start, end: booked.end, professionalName: booked.professionalName, depositAmount: booked.depositAmount, depositPct: booked.depositPct, manageToken: booked.manageToken, appointmentId: booked.appointmentId });
+      return null;
+    }
+    if (response?.status === 409) {
+      // Alguem reservou este horario agora: volta para escolher outro (a lista de horarios ja esta atualizada).
+      setStart("");
+      setStepChoice(2);
+      setError(body?.message ?? "Este horário acabou de ser reservado. Escolha outro horário.");
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      return null;
+    }
+    if (response?.status === 400 || response?.status === 429) {
+      setError(body?.message ?? "Não foi possível agendar. Confira os dados e tente de novo.");
+      return null;
+    }
+    // Servidor sem acesso, fora da faixa, cliente a conferir, fora do ar...: vale o pedido normal.
+    return body?.code === "fallback" && body.message ? body.message : FALLBACK_NOTICE;
+  }
+
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     setError("");
@@ -146,7 +270,7 @@ function BookingForm({ clinicId, defaultSource, defaultProcedure }: { clinicId: 
     if (step === 2) return void (date && chosenStart ? goTo(3) : setError("Escolha o dia e um horário disponível para continuar."));
     if (trap) {
       // Campo-armadilha preenchido: so robos fazem isso. Fingimos sucesso e nao gravamos nada.
-      setSent({ procedureName: procedure?.name ?? "", date, start, depositAmount: 0, depositPct: 0 });
+      setSent({ kind: instant ? "marcado" : "pedido", procedureName: procedure?.name ?? "", date, start, depositAmount: 0, depositPct: 0 });
       return;
     }
     if (!procedure || !date || !chosenStart) return setError("Escolha o procedimento, o dia e um horário disponível.");
@@ -156,37 +280,17 @@ function BookingForm({ clinicId, defaultSource, defaultProcedure }: { clinicId: 
 
     setPending(true);
     try {
-      const chosen = professionals.find((item) => item.id === professionalId);
-      const request = {
-        name: name.trim(),
-        phone: phone.trim(),
-        ...(email.trim() ? { email: email.trim() } : {}),
-        ...(notes.trim() ? { notes: notes.trim() } : {}),
-        ...(source ? { source } : {}),
-        ...(signedClient && user ? { clientUid: user.uid } : {}),
-        procedureId: procedure.id,
-        procedureName: procedure.name,
-        durationMin: procedure.durationMin,
-        price: procedure.price,
-        ...(chosen ? { professionalId: chosen.id, professionalName: chosen.name } : {}),
-        date,
-        start: chosenStart,
-        end: addMinutes(chosenStart, procedure.durationMin),
-        ...(deposit > 0 ? { depositPct, depositAmount: deposit } : {}),
-        consentVersion: POLICY_VERSION,
-        status: "novo",
-        // O servidor carimba a hora: as regras exigem que createdAt seja o horario real do banco.
-        createdAt: serverTimestamp(),
-      };
-      await set(push(ref(firebase().db, `clinics/${clinicId}/bookingRequests`)), request);
-      if (signedClient && user) {
-        // O pedido tambem aparece na conversa do cliente com a clinica (falha aqui nao desfaz o pedido).
-        const text = `Pedido de agendamento: ${procedure.name} em ${date.split("-").reverse().join("/")} às ${chosenStart}.`;
-        await sendChatMessage(`clinics/${clinicId}`, user.uid, "cliente", { uid: user.uid, name: name.trim() }, name.trim(), text).catch(
-          () => undefined,
-        );
+      let notice: string | undefined;
+      // Decide com a hora de agora (nao a de quando a tela abriu): a faixa pode ter comecado ou acabado enquanto a pessoa preenchia.
+      if (instantMode({ window: info?.instant, requestOnly: procedure.requestOnly, date, now: spClock() }).instant) {
+        const fallbackNotice = await bookNow();
+        if (fallbackNotice === null) {
+          setPending(false);
+          return;
+        }
+        notice = fallbackNotice;
       }
-      setSent({ procedureName: procedure.name, date, start: chosenStart, depositAmount: deposit, depositPct });
+      await sendRequest(notice);
     } catch (cause) {
       setError(errorMessage(cause));
     }
@@ -204,34 +308,79 @@ function BookingForm({ clinicId, defaultSource, defaultProcedure }: { clinicId: 
   }
 
   if (sent) {
+    const booked = sent.kind === "marcado";
     return (
       <div className="grid gap-5">
+        {sent.notice && (
+          <Alert>
+            <CircleAlert />
+            <AlertDescription>{sent.notice}</AlertDescription>
+          </Alert>
+        )}
         <div className="grid gap-3 rounded-2xl border bg-card p-5">
           <div className="flex size-11 items-center justify-center rounded-full bg-success/10 text-success">
             <CalendarCheck className="size-5" />
           </div>
-          <h2 className="font-heading text-xl font-semibold">Pedido enviado!</h2>
-          <p className="text-sm">
-            <strong>{sent.procedureName}</strong> · <span className="first-letter:uppercase">{formatDateLong(sent.date)}</span> às{" "}
-            <strong>{sent.start}</strong>
+          <h2 className="font-heading text-xl font-semibold">{booked ? "Agendamento confirmado!" : "Pedido enviado!"}</h2>
+          <p className="text-sm break-words">
+            <strong>{sent.procedureName}</strong> · <span className="first-letter:uppercase">{formatDateLong(sent.date)}</span> às <strong>{sent.start}</strong>
+            {sent.professionalName && <span className="text-muted-foreground"> · com {sent.professionalName}</span>}
           </p>
-          <p className="text-sm text-muted-foreground">
-            Este horário ainda <strong>não está confirmado</strong>. A {info.name} entrará em contato com você por telefone ou WhatsApp para confirmar.
-          </p>
+          {booked ? (
+            <>
+              <p className="text-sm text-muted-foreground">
+                O horário <strong>já está reservado</strong> para você na {info.name}. Se precisar mudar ou cancelar, use o botão “Confirmar, remarcar ou cancelar” abaixo.
+              </p>
+              <p className="text-xs text-muted-foreground">{CLINIC_ADDRESS}</p>
+            </>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              Este horário ainda <strong>não está confirmado</strong>. A {info.name} entrará em contato com você por telefone ou WhatsApp para confirmar.
+            </p>
+          )}
           {sent.depositAmount > 0 && (
             <p className="rounded-lg bg-muted px-3 py-2 text-sm">
-              Para reservar o horário é necessário um <strong>sinal de {formatMoney(sent.depositAmount)}</strong> ({sent.depositPct}% do valor). Ele é{" "}
-              <strong>descontado do pagamento no dia do procedimento</strong>. Combinaremos a forma de pagamento no contato.
+              {booked ? "A clínica pede um " : "Para reservar o horário é necessário um "}
+              <strong>sinal de {formatMoney(sent.depositAmount)}</strong> ({sent.depositPct}% do valor). Ele é <strong>descontado do pagamento no dia do procedimento</strong>.{" "}
+              {booked ? "Pague pelo Pix abaixo ou combine com a recepção." : "Combinaremos a forma de pagamento no contato."}
             </p>
           )}
           {sent.depositAmount > 0 && info.pixKey && (
             <PixQr
-              label={`Se preferir, pague o sinal agora pelo Pix (${formatMoney(sent.depositAmount)})`}
+              label={booked ? `Pague o sinal agora pelo Pix (${formatMoney(sent.depositAmount)})` : `Se preferir, pague o sinal agora pelo Pix (${formatMoney(sent.depositAmount)})`}
               pix={{ key: info.pixKey, name: info.pixName ?? info.name, city: info.pixCity ?? "Brasil", amount: sent.depositAmount, txid: "SINAL" }}
             />
           )}
         </div>
         <div className="grid gap-2">
+          {booked && sent.appointmentId && sent.end && (
+            <Button
+              variant="outline"
+              className="h-11"
+              onClick={() =>
+                downloadFile(
+                  `horario-${sent.date}.ics`,
+                  "text/calendar;charset=utf-8",
+                  appointmentIcs({
+                    uid: sent.appointmentId as string,
+                    title: `${sent.procedureName} · ${info.name}`,
+                    date: sent.date,
+                    start: sent.start,
+                    end: sent.end as string,
+                    location: `${info.name}, ${CLINIC_ADDRESS}`,
+                    description: sent.professionalName ? `Com ${sent.professionalName}.` : undefined,
+                  }),
+                )
+              }
+            >
+              <CalendarPlus /> Adicionar ao meu calendário
+            </Button>
+          )}
+          {booked && sent.manageToken && (
+            <Button variant="outline" className="h-11" asChild>
+              <Link href={`/confirmar?c=${clinicId}&t=${sent.manageToken}`}>Confirmar, remarcar ou cancelar</Link>
+            </Button>
+          )}
           <Button
             variant="outline"
             className="h-11"
@@ -245,14 +394,14 @@ function BookingForm({ clinicId, defaultSource, defaultProcedure }: { clinicId: 
               setStepChoice(1);
             }}
           >
-            Fazer outro pedido
+            {booked ? "Fazer outro agendamento" : "Fazer outro pedido"}
           </Button>
           {signedClient ? (
-            <Button className="h-11" asChild>
+            <Button className="h-auto min-h-11 py-2 text-center whitespace-normal" asChild>
               <Link href="/portal">Ver meu painel e conversar com a clínica</Link>
             </Button>
           ) : (
-            <Button className="h-11" asChild>
+            <Button className="h-auto min-h-11 py-2 text-center whitespace-normal" asChild>
               <Link href={`/conta?c=${clinicId}`}>Criar conta para acompanhar seus agendamentos</Link>
             </Button>
           )}
@@ -290,7 +439,7 @@ function BookingForm({ clinicId, defaultSource, defaultProcedure }: { clinicId: 
           {procedure && (
             <article className="grid gap-3 rounded-2xl border bg-card p-4">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <h3 className="font-heading text-base font-semibold">{procedure.name}</h3>
+                <h3 className="min-w-0 font-heading text-base font-semibold break-words">{procedure.name}</h3>
                 <p className="text-sm text-muted-foreground">
                   {procedure.durationMin} min{procedure.price > 0 ? <> · <strong className="text-foreground">{formatMoney(procedure.price)}</strong></> : ""}
                 </p>
@@ -317,7 +466,7 @@ function BookingForm({ clinicId, defaultSource, defaultProcedure }: { clinicId: 
 
       {step >= 2 && procedure && (
         <div className="flex flex-wrap items-center gap-2 rounded-xl border bg-card px-3 py-2 text-sm">
-          <span className="min-w-0 flex-1">
+          <span className="min-w-0 flex-1 break-words">
             <strong>{procedure.name}</strong>
             <span className="text-muted-foreground">
               {" "}
@@ -391,7 +540,7 @@ function BookingForm({ clinicId, defaultSource, defaultProcedure }: { clinicId: 
               <p className="text-sm text-muted-foreground">Não há horários livres neste dia. Escolha outra data ou entre na lista de espera: avisamos quando abrir uma vaga.</p>
               {waitlisted ? (
                 <p className="flex items-center gap-1.5 text-sm text-success">
-                  <CircleCheck className="size-4" /> Você está na lista de espera. Entraremos em contato se abrir uma vaga.
+                  <CircleCheck className="size-4 shrink-0" /> Você está na lista de espera. Entraremos em contato se abrir uma vaga.
                 </p>
               ) : (
                 <Button type="button" variant="outline" disabled={joiningWaitlist} onClick={joinWaitlist}>
@@ -406,7 +555,7 @@ function BookingForm({ clinicId, defaultSource, defaultProcedure }: { clinicId: 
                   key={time}
                   type="button"
                   variant={chosenStart === time ? "default" : "outline"}
-                  className="h-10 tabular-nums"
+                  className="h-10 px-1 tabular-nums sm:px-2.5"
                   aria-pressed={chosenStart === time}
                   onClick={() => setStart(time)}
                 >
@@ -421,7 +570,7 @@ function BookingForm({ clinicId, defaultSource, defaultProcedure }: { clinicId: 
       {procedure && deposit > 0 && (
         <p className="rounded-lg bg-muted px-3 py-2 text-sm text-muted-foreground">
           Para reservar o horário pedimos um <strong className="text-foreground">sinal de {formatMoney(deposit)}</strong> ({depositPct}%), que é{" "}
-          <strong className="text-foreground">descontado do pagamento no dia do procedimento</strong>. Entramos em contato para combinar.
+          <strong className="text-foreground">descontado do pagamento no dia do procedimento</strong>. {instant ? "Você paga pelo Pix ou combina com a recepção." : "Entramos em contato para combinar."}
         </p>
       )}
 
@@ -492,7 +641,7 @@ function BookingForm({ clinicId, defaultSource, defaultProcedure }: { clinicId: 
 
         <div className="flex items-start gap-2">
           <Checkbox id="consent" checked={consent} onCheckedChange={(value) => setConsent(value === true)} className="mt-0.5" />
-          <Label htmlFor="consent" className="text-sm leading-snug font-normal">
+          <Label htmlFor="consent" className="min-w-0 text-sm leading-snug font-normal max-lg:block">
             Li e concordo com a{" "}
             <Link href="/privacidade" target="_blank" className="text-primary underline underline-offset-4">
               Política de Privacidade
@@ -501,15 +650,26 @@ function BookingForm({ clinicId, defaultSource, defaultProcedure }: { clinicId: 
           </Label>
         </div>
 
-        <div className="flex gap-2">
+        <div className="flex items-center gap-2">
           <Button type="button" variant="outline" className="h-11" onClick={() => goTo(2)}>
             Voltar
           </Button>
-          <SubmitButton pending={pending} className="h-11 flex-1 text-base">
-            Enviar pedido de agendamento
+          <SubmitButton pending={pending} className="h-auto min-h-11 min-w-0 flex-1 py-1.5 text-center text-base whitespace-normal">
+            {instant ? "Confirmar agendamento" : "Enviar pedido de agendamento"}
           </SubmitButton>
         </div>
-        <p className="text-center text-xs text-muted-foreground">Enviar não confirma o horário: a clínica entra em contato para confirmar.</p>
+        {instant ? (
+          <p className="flex items-center justify-center gap-1.5 text-center text-xs text-muted-foreground">
+            <CircleCheck className="size-3.5 shrink-0 text-success" /> Fora do expediente o horário já fica marcado na hora, sem esperar a clínica.
+          </p>
+        ) : (
+          <p className="text-center text-xs text-muted-foreground">Enviar não confirma o horário: a clínica entra em contato para confirmar.</p>
+        )}
+        {!instant && info.instant && !mode.instant && mode.reason === "horario" && (
+          <p className="flex items-center justify-center gap-1.5 text-center text-xs text-muted-foreground">
+            <Clock3 className="size-3.5 shrink-0" /> Dica: {describeWindow(info.instant)} o horário já fica marcado na hora (nos procedimentos que não pedem avaliação).
+          </p>
+        )}
       </div>
       )}
     </form>
@@ -519,6 +679,9 @@ function BookingForm({ clinicId, defaultSource, defaultProcedure }: { clinicId: 
 function BookingPageContent() {
   const params = useSearchParams();
   const { clinicId, loading } = useClinic(params.get("c"));
+  const pub = useValue<PublicBooking>(clinicId ? `publicBooking/${clinicId}` : null);
+  const nowMs = useNow();
+  const marcaNaHora = !!pub.data?.enabled && !!pub.data.instant && inWindow(pub.data.instant, spNow(nowMs).time);
   // ?origem=qr (QR Code impresso) marca "Como nos conheceu?"; ?procedimento=<id> vem das paginas de cada procedimento.
   const defaultSource = params.get("origem") === "qr" ? "QR Code" : "";
   const defaultProcedure = params.get("procedimento") ?? "";
@@ -526,7 +689,7 @@ function BookingPageContent() {
   return (
     <>
       <AuthTabs active="agendar" />
-      <AuthHeader title="Agendar consulta" description="Em 3 passos: procedimento, dia e horário, e seus dados. A clínica confirma com você." />
+      <AuthHeader title="Agendar consulta" description={marcaNaHora ? "Em 3 passos: procedimento, dia e horário, e seus dados. Agora o horário fica marcado na hora." : "Em 3 passos: procedimento, dia e horário, e seus dados. A clínica confirma com você."} />
       <div className="mt-8">
         {loading ? (
           <LoadingBlock />

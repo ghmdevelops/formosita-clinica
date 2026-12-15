@@ -42,6 +42,8 @@ async function sessionFor(user: User): Promise<Session> {
     isAdmin: member.role === "admin" || member.role === "gerente",
     canRelease: member.role === "admin",
     commissionPct: member.commissionPct,
+    permissions: null,
+    can: () => true,
     base: `clinics/${clinicId}`,
   };
 }

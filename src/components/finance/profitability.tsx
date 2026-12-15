@@ -63,7 +63,7 @@ export function ProcedureProfitability() {
         <EmptyState icon={TrendingUp} title="Sem atendimentos concluídos no período" description="A rentabilidade aparece conforme os atendimentos são concluídos." />
       ) : (
         <>
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid gap-3 md:grid-cols-3">
             <Card>
               <CardHeader className="pb-2">
                 <CardDescription>Lucro dos procedimentos</CardDescription>
@@ -110,7 +110,7 @@ export function ProcedureProfitability() {
                 {rows.map((row, index) => (
                   <TableRow key={row.id}>
                     <TableCell className="text-muted-foreground tabular-nums">{index + 1}</TableCell>
-                    <TableCell>
+                    <TableCell className="whitespace-normal [overflow-wrap:anywhere] lg:whitespace-nowrap">
                       <span className="font-medium">{row.name}</span>
                       <span className="block text-xs text-muted-foreground">
                         {row.category} · {formatMoney(row.perSession)} por atendimento

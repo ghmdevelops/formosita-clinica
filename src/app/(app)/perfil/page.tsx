@@ -6,6 +6,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { useAuth, useSession } from "@/components/auth-provider";
 import { MyDevices } from "@/components/access/my-devices";
+import { TwoFactorCard } from "@/components/mfa/two-factor-card";
 import { AvatarEditor } from "@/components/avatar-editor";
 import { Hint } from "@/components/hint";
 import { ProfileActivity } from "@/components/profile/activity";
@@ -18,26 +19,13 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
-import { saveMyProfile } from "@/lib/actions";
+import { useValue } from "@/hooks/use-realtime";
+import { saveMyProfile, setMemberAvatar, setMemberPhoto } from "@/lib/actions";
+import { formatCep, lookupCep, STATES } from "@/lib/address";
 import { errorMessage, firebase } from "@/lib/firebase";
 import { formatDate, formatPhone, todayISO } from "@/lib/format";
 import { isValidPhone } from "@/lib/sms";
 import { ROLE_LABEL, memberTitle, type Member } from "@/lib/types";
-
-const STATES = ["AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA", "MT", "MS", "MG", "PA", "PB", "PR", "PE", "PI", "RJ", "RN", "RS", "RO", "RR", "SC", "SP", "SE", "TO"];
-
-const formatCep = (value: string) => {
-  const digits = value.replace(/\D/g, "").slice(0, 8);
-  return digits.length > 5 ? `${digits.slice(0, 5)}-${digits.slice(5)}` : digits;
-};
-
-/** Preenche rua, bairro, cidade e UF pelo CEP (servico publico ViaCEP). Se falhar, a pessoa digita. */
-async function lookupCep(cep: string) {
-  const response = await fetch(`https://viacep.com.br/ws/${cep}/json/`);
-  const data = (await response.json()) as { erro?: boolean; logradouro?: string; bairro?: string; localidade?: string; uf?: string };
-  if (!response.ok || data.erro) throw new Error("CEP não encontrado.");
-  return { street: data.logradouro ?? "", neighborhood: data.bairro ?? "", city: data.localidade ?? "", state: data.uf ?? "" };
-}
 
 function ProfileForm({ member }: { member: Member }) {
   const session = useSession();
@@ -217,6 +205,7 @@ export default function ProfilePage() {
   const { member, user } = useAuth();
   const [editingAvatar, setEditingAvatar] = useState(false);
   const [resetting, setResetting] = useState(false);
+  const photo = useValue<string>(`${session.base}/memberPhotos/${session.uid}`).data;
   if (!member) return null;
   const hasPassword = !!user?.providerData.some((provider) => provider.providerId === "password");
 
@@ -244,12 +233,12 @@ export default function ProfilePage() {
               <Camera className="size-5" />
             </span>
           </button>
-          <div className="min-w-0 flex-1">
-            <p className="truncate font-heading text-xl font-semibold">{member.name}</p>
+          <div className="min-w-0 grow basis-48">
+            <p className="font-heading text-xl font-semibold break-words sm:truncate">{member.name}</p>
             <p className="flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
               {memberTitle(member)} <Badge variant="secondary">{ROLE_LABEL[member.role]}</Badge>
-              <span className="flex items-center gap-1">
-                <Mail className="size-3.5" /> {member.email}
+              <span className="flex max-w-full min-w-0 items-center gap-1 wrap-anywhere">
+                <Mail className="size-3.5 shrink-0" /> {member.email}
               </span>
             </p>
             <p className="text-xs text-muted-foreground">
@@ -271,10 +260,11 @@ export default function ProfilePage() {
       </Card>
 
       <Tabs defaultValue="dados">
-        <TabsList>
+        <TabsList className="max-sm:h-auto! max-sm:flex-wrap max-sm:justify-start">
           <TabsTrigger value="dados">Meus dados</TabsTrigger>
           <TabsTrigger value="atividade">Minha atividade</TabsTrigger>
           <TabsTrigger value="aparelhos">Meus aparelhos</TabsTrigger>
+          <TabsTrigger value="seguranca">Segurança</TabsTrigger>
         </TabsList>
         <TabsContent value="dados">
           <ProfileForm key={member.profileUpdatedAt ?? 0} member={member} />
@@ -285,9 +275,20 @@ export default function ProfilePage() {
         <TabsContent value="aparelhos">
           <MyDevices />
         </TabsContent>
+        <TabsContent value="seguranca">
+          <TwoFactorCard />
+        </TabsContent>
       </Tabs>
 
-      <AvatarEditor open={editingAvatar} onOpenChange={setEditingAvatar} name={member.name} avatar={member.avatar} />
+      <AvatarEditor
+        open={editingAvatar}
+        onOpenChange={setEditingAvatar}
+        name={member.name}
+        avatar={member.avatar}
+        photo={photo}
+        onPhoto={(dataUrl) => setMemberPhoto(session, session.uid, dataUrl)}
+        onAvatar={(id) => setMemberAvatar(session, session.uid, id)}
+      />
     </>
   );
 }

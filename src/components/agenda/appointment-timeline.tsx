@@ -111,7 +111,7 @@ export function AppointmentTimeline({ appointment, defaultOpen = false }: { appo
                 const Icon = step.icon;
                 return (
                   <li key={item.key} className="relative text-sm">
-                    <span className="absolute top-0.5 -left-[1.62rem] flex size-5 items-center justify-center rounded-full border bg-card">
+                    <span className="absolute top-0.5 left-[-1.62rem] flex size-5 items-center justify-center rounded-full border bg-card">
                       <Icon className={cn("size-3", step.tone)} />
                     </span>
                     <p className={cn("font-medium", step.tone)}>

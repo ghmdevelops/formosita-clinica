@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { integrityAlerts, saoPaulo, type IntegrityInput } from "./integrity.ts";
-import type { Appointment, AuditEntry, CashDay, Member, Transaction, WithId } from "./types.ts";
+import type { Appointment, AuditEntry, CashDay, Member, StockMovement, Transaction, WithId } from "./types.ts";
 
 const clinic = { openTime: "08:00", closeTime: "18:00", workDays: [1, 2, 3, 4, 5, 6] };
 const base: IntegrityInput = { today: "2026-03-20", appointments: [], transactions: [], cashDays: [], audit: [], quotes: [], members: [], clinic };
@@ -63,4 +63,42 @@ test("desconto muito acima da media", () => {
   const found = integrityAlerts({ ...base, quotes });
   assert.deepEqual(found.map((alert) => [alert.kind, alert.severity, alert.title.includes("40%")]), [["desconto", "alta", true]]);
   assert.deepEqual(kinds({ quotes: [quote("a", 500), quote("b", 600), quote("c", 700)] }), [], "descontos parecidos nao alertam");
+});
+
+test("chave Pix alterada sempre alerta; pagamento lancado com data antiga alerta", () => {
+  const change = audit({ at: WED_14, action: "Alterou a chave Pix", userId: "owner", userName: "Dona", detail: "chave de cl••••m.br para la••••.com", area: "Financeiro" });
+  assert.deepEqual(kinds({ audit: [change], members: [member("owner", "admin")] }), ["pix:alta"], "mesmo feito pelo administrador");
+
+  const tx = (over: Partial<Transaction>): WithId<Transaction> => ({ id: "t1", type: "receita", category: "Procedimentos", description: "Limpeza", amount: 5_000, date: "2026-03-18", status: "pago", appointmentId: "a1", createdBy: "desk", createdAt: WED_14, ...over });
+  assert.deepEqual(kinds({ transactions: [tx({ date: "2026-03-17" })] }), [], "ontem e normal");
+  assert.deepEqual(kinds({ transactions: [tx({ date: "2026-03-15" })] }), [], "3 dias ainda passa");
+  assert.deepEqual(kinds({ transactions: [tx({ date: "2026-03-14" })] }), ["retroativo:media"], "4 dias ou mais");
+  assert.deepEqual(kinds({ transactions: [tx({ date: "2026-03-01" })] }), ["retroativo:alta"], "15 dias ou mais e grave");
+  assert.deepEqual(kinds({ transactions: [tx({ date: "2026-03-01", status: "estornado" })] }), [], "estornado nao conta");
+  assert.deepEqual(kinds({ transactions: [tx({ date: "2026-03-01", type: "despesa" })] }), [], "so receita");
+});
+
+test("mudanca na seguranca do acesso alerta; enfraquecer e grave", () => {
+  const change = (action: string) => audit({ at: WED_14, action, userId: "owner", userName: "Dona", detail: "aprovação em dupla: a partir de R$ 500,00 → desligada", area: "Configurações" });
+  const members = [member("owner", "admin")];
+  assert.deepEqual(kinds({ audit: [change("Enfraqueceu a segurança do acesso")], members }), ["seguranca:alta"]);
+  assert.deepEqual(kinds({ audit: [change("Alterou a segurança do acesso")], members }), ["seguranca:media"]);
+  assert.deepEqual(kinds({ audit: [change("Alterou cliente")], members }), [], "outras acoes nao");
+});
+
+test("estoque: retirada esperando conferencia ha dias e quem retira fora do padrao com frequencia", () => {
+  const move = (id: string, over: Partial<StockMovement> = {}): WithId<StockMovement> => ({ id, productId: "toxina", productName: "Toxina", type: "saida", quantity: 1, reason: "x", userId: "ana", userName: "Ana", createdAt: WED_14, ...over });
+  const costs = new Map([["toxina", 1_000]]);
+  // hoje = 2026-03-20; a retirada foi em 2026-03-18 (2 dias)
+  assert.deepEqual(kinds({ movements: [move("1", { review: "pendente", justification: "levei" })], costs }), ["estoque:media"]);
+  assert.deepEqual(kinds({ movements: [move("1", { review: "pendente", createdAt: WED_14 + 86_400_000 })], costs }), [], "so ontem: ainda da tempo");
+  assert.deepEqual(kinds({ movements: [move("1", { review: "autorizada" })], costs }), [], "conferida nao alerta");
+  assert.deepEqual(kinds({ movements: [move("1", { review: "pendente", createdAt: Date.UTC(2026, 2, 10, 17, 0) })], costs }), ["estoque:alta"], "10 dias esperando");
+
+  const three = [move("1", { review: "autorizada" }), move("2", { review: "autorizada" }), move("3", { review: "autorizada" })];
+  const found = integrityAlerts({ ...base, movements: three, costs });
+  assert.deepEqual(found.map((alert) => alert.kind + ":" + alert.severity), ["estoque:media"]);
+  assert.match(found[0].title, /3 retiradas fora do padrão/);
+  assert.deepEqual(kinds({ movements: [move("1", { appointmentId: "a", expected: 1 }), move("2", { appointmentId: "a", expected: 1 }), move("3", { appointmentId: "a", expected: 1 })], costs }), [], "dentro do padrao nao conta");
+  assert.deepEqual(kinds({ movements: [move("1", { appointmentId: "a", expected: 1, quantity: 2 }), move("2", { appointmentId: "b", expected: 1, quantity: 2 }), move("3", { appointmentId: "c", expected: 1, quantity: 2 })], costs }), ["estoque:media"], "tres usos acima do padrao");
 });

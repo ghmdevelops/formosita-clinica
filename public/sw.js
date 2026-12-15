@@ -1,6 +1,6 @@
 // Service worker do PWA. Escrito a mao (sem Workbox) para deixar as estrategias de cache explicitas.
 // Troque a versao para invalidar os caches antigos em um novo deploy.
-const VERSION = "v2";
+const VERSION = "v4";
 const STATIC_CACHE = `static-${VERSION}`;
 const PAGES_CACHE = `pages-${VERSION}`;
 const OFFLINE_URL = "/offline.html";
@@ -28,6 +28,8 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   // Firebase (Auth e Realtime Database) e outras origens passam direto: o SDK cuida de reconexao.
   if (request.method !== "GET" || url.origin !== self.location.origin) return;
+  // Rotas do servidor (/api: resumo, falhas...) nunca ficam guardadas no aparelho.
+  if (url.pathname.startsWith("/api/")) return;
 
   // Arquivos com hash no nome nunca mudam: cache primeiro.
   if (url.pathname.startsWith("/_next/static/") || url.pathname.startsWith("/icons/")) {

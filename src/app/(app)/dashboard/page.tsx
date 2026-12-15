@@ -7,6 +7,7 @@ import {
   HandCoins,
   Megaphone,
   Scale,
+  ShieldCheck,
   ShoppingCart,
   Sparkles,
   TrendingUp,
@@ -15,15 +16,17 @@ import Link from "next/link";
 import { useState } from "react";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import { toast } from "sonner";
+import { FlowerWatermark } from "@/components/brand-mark";
 import { DayChecklist } from "@/components/agenda/day-checklist";
 import { useSession } from "@/components/auth-provider";
-import { EmptyState, LoadingBlock, PageHeader, Spinner, StatCard } from "@/components/shared";
+import { EmptyState, LoadingBlock, Spinner, StatCard } from "@/components/shared";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart";
 import { InsightsList } from "@/components/finance/insights";
-import { useAppointmentsBetween, useProcedures, useProducts } from "@/hooks/use-clinic";
+import { useAppointmentsBetween, useMembers, useProcedures, useProducts } from "@/hooks/use-clinic";
 import { useFinanceData } from "@/hooks/use-finance";
 import { useList } from "@/hooks/use-realtime";
 import { seedDemoData } from "@/lib/actions";
@@ -77,11 +80,11 @@ function ManagementAlerts() {
           <div className="grid gap-1 text-sm">
             <span className="font-medium">Ranking do mês (receita dos atendimentos)</span>
             {ranking.map((row, index) => (
-              <p key={row.professionalId} className="flex items-center justify-between">
-                <span>
+              <p key={row.professionalId} className="flex items-center justify-between gap-2">
+                <span className="min-w-0 break-words">
                   {index + 1}º {row.professionalName} <span className="text-muted-foreground">· {row.count} atendimento(s)</span>
                 </span>
-                <span className="font-semibold tabular-nums">{formatMoney(row.revenue)}</span>
+                <span className="shrink-0 font-semibold tabular-nums">{formatMoney(row.revenue)}</span>
               </p>
             ))}
           </div>
@@ -109,7 +112,7 @@ function AdminCharts({ today }: { today: string }) {
   return (
     <>
       <ManagementAlerts />
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard title="Receita do mês" value={formatMoney(current.income)} icon={TrendingUp} tone="success" />
         <StatCard
           title="Resultado do mês"
@@ -169,6 +172,25 @@ function UnreadNoticesBanner({ unread }: { unread: WithId<Notice>[] }) {
   );
 }
 
+/** Faixa de boas-vindas do Inicio: data, saudacao, resumo do dia e a acao principal, sobre um brilho suave nas cores do tema. */
+function Welcome({ name, date, summary, children }: { name: string; date: string; summary: string; children?: React.ReactNode }) {
+  return (
+    <section className="relative overflow-hidden rounded-3xl border border-border/70 bg-card px-5 py-6 sm:px-8 sm:py-8">
+      <div aria-hidden className="pointer-events-none absolute -top-28 -right-20 size-72 rounded-full bg-primary/15 blur-3xl" />
+      <div aria-hidden className="pointer-events-none absolute -bottom-32 left-1/4 size-64 rounded-full bg-chart-3/15 blur-3xl" />
+      <FlowerWatermark className="-right-24 -bottom-48 size-[24rem] text-leaf opacity-[0.11] sm:-right-36 sm:-bottom-72 sm:size-[36rem] dark:opacity-[0.1]" />
+      <div className="relative flex flex-wrap items-end justify-between gap-4">
+        <div className="min-w-0">
+          <p className="text-sm text-muted-foreground first-letter:uppercase">{date}</p>
+          <h1 className="mt-1 font-heading text-3xl font-semibold tracking-tight break-words sm:text-4xl">Olá, {name}</h1>
+          <p className="mt-2 text-sm break-words text-muted-foreground">{summary}</p>
+        </div>
+        {children && <div className="flex min-w-0 flex-wrap items-center gap-2">{children}</div>}
+      </div>
+    </section>
+  );
+}
+
 /** Inicio do acesso "apoio" (ex.: faxineira): avisos da equipe e pedido de material, sem dados de clientes. */
 function SupportDashboard() {
   const { base, uid, name, isAdmin } = useSession();
@@ -179,13 +201,13 @@ function SupportDashboard() {
 
   return (
     <>
-      <PageHeader title={`Olá, ${name.split(" ")[0]}`} description={formatDateLong(today)}>
-        <Button asChild>
+      <Welcome name={name.split(" ")[0]} date={formatDateLong(today)} summary="Avisos da equipe e pedido de material em um só lugar.">
+        <Button asChild size="lg" className="rounded-full px-5">
           <Link href="/compras">
             <ShoppingCart /> Solicitar material
           </Link>
         </Button>
-      </PageHeader>
+      </Welcome>
       <UnreadNoticesBanner unread={unread} />
       <Card>
         <CardHeader>
@@ -233,8 +255,11 @@ function ClinicDashboard() {
   const monthAppointments = useAppointmentsBetween(start, end);
   const { procedures, loading: loadingProcedures } = useProcedures();
   const { products } = useProducts();
+  const { members } = useMembers();
   const { data: notices } = useList<Notice>(`${base}/notices`);
   const [seeding, setSeeding] = useState(false);
+  // O administrador ainda nao liberou nada: a equipe esta so com o basico (agenda, extrato, avisos, pendencias e perfil).
+  const teamBasicOnly = session.canRelease && Object.keys(session.permissions ?? {}).length === 0 && members.some((member) => member.active && member.role !== "admin");
 
   const visible = monthAppointments.data.filter((item) => isAdmin || item.professionalId === uid);
   const todayAppointments = visible.filter((item) => item.date === today).sort((a, b) => a.start.localeCompare(b.start));
@@ -257,15 +282,38 @@ function ClinicDashboard() {
 
   return (
     <>
-      <PageHeader title={`Olá, ${session.name.split(" ")[0]}`} description={formatDateLong(today)}>
-        <Button asChild>
-          <Link href="/chat">
+      <Welcome
+        name={session.name.split(" ")[0]}
+        date={formatDateLong(today)}
+        summary={
+          monthAppointments.loading
+            ? "Carregando a agenda de hoje..."
+            : todayAppointments.length === 0
+              ? "Nenhum atendimento marcado para hoje."
+              : `${todayAppointments.length} ${todayAppointments.length === 1 ? "atendimento" : "atendimentos"} hoje${isAdmin ? " na clínica" : " na sua agenda"}.`
+        }
+      >
+        <Button asChild size="lg" className="rounded-full px-5">
+          <Link href={session.can("atendimento") ? "/chat" : "/agenda"}>
             <CalendarCheck /> Agendar
           </Link>
         </Button>
-      </PageHeader>
+      </Welcome>
 
-      {isAdmin && !loadingProcedures && procedures.length === 0 && (
+      {teamBasicOnly && (
+        <Alert>
+          <ShieldCheck />
+          <AlertTitle>Sua equipe está só com o acesso básico</AlertTitle>
+          <AlertDescription>
+            <p>Agenda, extrato, avisos, pendências e perfil. Para liberar clientes, pagamentos, estoque, financeiro e outras áreas, defina o que cada função pode acessar.</p>
+            <Button asChild size="sm" variant="outline" className="mt-2">
+              <Link href="/configuracoes">Definir permissões</Link>
+            </Button>
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {session.can("procedimentos") && !loadingProcedures && procedures.length === 0 && (
         <EmptyState
           icon={Sparkles}
           title="Sua clínica está pronta para configurar"
@@ -282,16 +330,20 @@ function ClinicDashboard() {
 
       <UnreadNoticesBanner unread={unread} />
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard title={isAdmin ? "Atendimentos hoje" : "Meus atendimentos hoje"} value={String(todayAppointments.length)} icon={CalendarDays} />
         <StatCard title="Concluídos no mês" value={String(done.length)} icon={CalendarCheck} tone="success" />
         <StatCard title="Minha comissão no mês" value={formatMoney(myCommission)} icon={HandCoins} />
-        <Link href="/estoque">
+        {session.can("estoque") ? (
+          <Link href="/estoque">
+            <StatCard title="Itens com estoque baixo" value={String(low.length)} icon={AlertTriangle} tone={low.length ? "warning" : "success"} />
+          </Link>
+        ) : (
           <StatCard title="Itens com estoque baixo" value={String(low.length)} icon={AlertTriangle} tone={low.length ? "warning" : "success"} />
-        </Link>
+        )}
       </div>
 
-      {isAdmin && <AdminCharts today={today} />}
+      {session.can("financeiro") && <AdminCharts today={today} />}
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Card>

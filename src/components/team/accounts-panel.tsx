@@ -152,7 +152,7 @@ function LinkDialog({ account, onClose }: { account: WithId<Account> | null; onC
                 <SelectTrigger id={id} className="w-full">
                   <SelectValue placeholder="Escolha a ficha" />
                 </SelectTrigger>
-                <SelectContent>
+                <SelectContent className="max-w-[calc(100vw-2rem)]">
                   <SelectItem value={NEW_RECORD}>+ Criar ficha nova com os dados do cadastro</SelectItem>
                   {options.map((client) => (
                     <SelectItem key={client.id} value={client.id}>

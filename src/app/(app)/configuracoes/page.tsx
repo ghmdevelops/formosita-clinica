@@ -3,7 +3,13 @@
 import { BookingLinkBlock } from "@/components/booking-qr-card";
 import { Hint } from "@/components/hint";
 import { InstallAppButton } from "@/components/install-app-button";
+import { OnlineInstantSettings } from "@/components/online-instant-settings";
 import { PrivacyAdminCard } from "@/components/privacy-admin-card";
+import { ConsentTemplateSettings } from "@/components/consent/consent-template-settings";
+import { OwnerSummarySettings } from "@/components/owner-summary-settings";
+import { PermissionsSettings } from "@/components/permissions-settings";
+import { SecuritySettings } from "@/components/security-settings";
+import { useReauth } from "@/components/reauth-dialog";
 import { useState } from "react";
 import { toast } from "sonner";
 import { useSession } from "@/components/auth-provider";
@@ -13,9 +19,11 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { patchItem } from "@/lib/actions";
+import { useMembers } from "@/hooks/use-clinic";
+import { announcePixChange, patchItem } from "@/lib/actions";
 import { DEFAULT_CREDIT_DAYS, DEFAULT_DEBIT_DAYS } from "@/lib/finance";
 import { errorMessage } from "@/lib/firebase";
+import { isTime } from "@/lib/online-booking";
 import { LOCK_MINUTES, toMinutes } from "@/lib/schedule";
 import { cn } from "@/lib/utils";
 
@@ -23,7 +31,11 @@ const WEEK_DAYS = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
 const SLOT_OPTIONS = [15, 30, 45, 60];
 
 function SettingsContent() {
-  const { base, clinic } = useSession();
+  const session = useSession();
+  const { base, clinic } = session;
+  const { adminIds } = useMembers();
+  const { ask: confirmIdentity, dialog: reauthDialog } = useReauth("Trocar a chave Pix muda para onde vai o dinheiro dos sinais e pagamentos. Por segurança, digite sua senha para continuar.");
+  const canEditPix = session.canRelease;
   const [form, setForm] = useState({
     name: clinic.name,
     openTime: clinic.openTime,
@@ -31,6 +43,9 @@ function SettingsContent() {
     slotMinutes: clinic.slotMinutes,
     workDays: clinic.workDays ?? [],
     publicBooking: clinic.publicBooking ?? false,
+    onlineInstant: clinic.onlineInstant ?? false,
+    onlineInstantStart: clinic.onlineInstantStart ?? "20:00",
+    onlineInstantEnd: clinic.onlineInstantEnd ?? clinic.openTime,
     depositPct: String(clinic.depositPct ?? 0),
     noShowDepositPct: String(clinic.noShowDepositPct ?? 30),
     monthlyGoal: clinic.monthlyGoal ?? 0,
@@ -67,6 +82,26 @@ function SettingsContent() {
       toast.error("Selecione pelo menos um dia de funcionamento.");
       return;
     }
+    if (form.publicBooking && form.onlineInstant) {
+      if (!isTime(form.onlineInstantStart) || !isTime(form.onlineInstantEnd)) {
+        toast.error("Informe a hora em que a marcação na hora começa e a hora em que termina.");
+        return;
+      }
+      if (form.onlineInstantStart === form.onlineInstantEnd) {
+        toast.error("O início e o fim da marcação na hora não podem ser iguais.");
+        return;
+      }
+    }
+    const pixBefore = { pixKey: clinic.pixKey ?? "", pixName: clinic.pixName ?? "", pixCity: clinic.pixCity ?? "" };
+    const pixAfter = { pixKey: form.pixKey.trim(), pixName: form.pixName.trim(), pixCity: form.pixCity.trim() };
+    const pixChanged = pixBefore.pixKey !== pixAfter.pixKey || pixBefore.pixName !== pixAfter.pixName || pixBefore.pixCity !== pixAfter.pixCity;
+    if (pixChanged) {
+      if (!canEditPix) {
+        toast.error("Só o administrador altera a chave Pix.");
+        return;
+      }
+      if (!(await confirmIdentity())) return;
+    }
     setPending(true);
     try {
       const depositPct = Math.min(100, Math.max(0, Number(form.depositPct.replace(",", ".")) || 0));
@@ -85,7 +120,8 @@ function SettingsContent() {
         cardDebitDays: days(fees.debitDays, DEFAULT_DEBIT_DAYS),
         cardCreditDays: days(fees.creditDays, DEFAULT_CREDIT_DAYS) || DEFAULT_CREDIT_DAYS,
       });
-      toast.success("Configurações salvas.");
+      if (pixChanged) await announcePixChange(session, pixBefore, pixAfter, adminIds.filter((id) => id !== session.uid));
+      toast.success(pixChanged ? "Configurações salvas. Os outros administradores foram avisados da troca do Pix." : "Configurações salvas.");
     } catch (error) {
       toast.error(errorMessage(error));
     }
@@ -165,6 +201,16 @@ function SettingsContent() {
                   aria-label="Receber pedidos de agendamento pela internet"
                 />
               </div>
+              {form.publicBooking && (
+                <OnlineInstantSettings
+                  clinicId={session.clinicId}
+                  enabled={form.onlineInstant}
+                  start={form.onlineInstantStart}
+                  end={form.onlineInstantEnd}
+                  openTime={form.openTime}
+                  onChange={set}
+                />
+              )}
               <Field
                 label="Sinal de reserva (% do valor do procedimento)"
                 hint="0 = sem sinal. Quando houver, o cliente é avisado de que o valor é descontado do pagamento no dia do procedimento."
@@ -195,14 +241,19 @@ function SettingsContent() {
                 <p className="text-xs text-muted-foreground">
                   O sistema gera o QR Code e o “copia e cola” com o valor certo.
                   <Hint>Aparece no agendamento online e nos atendimentos, e o dinheiro cai direto na sua conta. Se a chave for o telefone, use +55 e o número (ex.: +5511985332879).</Hint>
+                  {canEditPix ? (
+                    <Hint>Por segurança, trocar a chave pede a sua senha de novo, fica na auditoria e os outros administradores recebem um aviso.</Hint>
+                  ) : (
+                    " Só o administrador altera a chave Pix (protege os sinais contra desvio)."
+                  )}
                 </p>
                 <div className="grid gap-3 sm:grid-cols-3">
-                  <Field label="Chave Pix">{(id) => <Input id={id} value={form.pixKey} onChange={(e) => set({ pixKey: e.target.value })} />}</Field>
+                  <Field label="Chave Pix">{(id) => <Input id={id} disabled={!canEditPix} value={form.pixKey} onChange={(e) => set({ pixKey: e.target.value })} />}</Field>
                   <Field label="Nome do recebedor">
-                    {(id) => <Input id={id} maxLength={25} placeholder={clinic.name.slice(0, 25)} value={form.pixName} onChange={(e) => set({ pixName: e.target.value })} />}
+                    {(id) => <Input id={id} disabled={!canEditPix} maxLength={25} placeholder={clinic.name.slice(0, 25)} value={form.pixName} onChange={(e) => set({ pixName: e.target.value })} />}
                   </Field>
                   <Field label="Cidade">
-                    {(id) => <Input id={id} maxLength={15} placeholder="Taboão da Serra" value={form.pixCity} onChange={(e) => set({ pixCity: e.target.value })} />}
+                    {(id) => <Input id={id} disabled={!canEditPix} maxLength={15} placeholder="Taboão da Serra" value={form.pixCity} onChange={(e) => set({ pixCity: e.target.value })} />}
                   </Field>
                 </div>
               </div>
@@ -212,7 +263,7 @@ function SettingsContent() {
                   Informe as taxas do contrato com a operadora.
                   <Hint>Cada recebimento no cartão passa a gravar a taxa: o lucro do Financeiro sai líquido e o fluxo de caixa mostra quando e quanto cai de verdade. Vale para os pagamentos registrados daqui em diante.</Hint>
                 </p>
-                <div className="grid gap-3 sm:grid-cols-4">
+                <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-4">
                   {(
                     [
                       ["debito", "Débito (%)"],
@@ -243,6 +294,16 @@ function SettingsContent() {
           </CardFooter>
         </Card>
       </form>
+
+      {reauthDialog}
+
+      <SecuritySettings />
+
+      {session.canRelease && <PermissionsSettings />}
+
+      {session.canRelease && <OwnerSummarySettings />}
+
+      <ConsentTemplateSettings />
 
       <PrivacyAdminCard />
 

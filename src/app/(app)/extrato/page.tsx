@@ -7,8 +7,10 @@ import { EmptyState, LoadingBlock, PageHeader } from "@/components/shared";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { useAppointmentsBetween, useMembers } from "@/hooks/use-clinic";
+import { DiscountsPanel } from "@/components/payroll/discounts-panel";
+import { useAppointmentsBetween, useMembers, useSalaryDiscounts } from "@/hooks/use-clinic";
 import { formatDate, formatMoney, monthLabel, monthRange, shiftMonth, todayISO } from "@/lib/format";
+import { discountsOf } from "@/lib/payroll";
 import { escapeHtml, printHtml } from "@/lib/print";
 import { attends } from "@/lib/types";
 
@@ -28,6 +30,12 @@ export default function StatementPage() {
     .sort((a, b) => a.date.localeCompare(b.date) || a.start.localeCompare(b.start));
   const revenue = rows.reduce((sum, item) => sum + item.price, 0);
   const commission = rows.reduce((sum, item) => sum + (item.commission ?? 0), 0);
+  // Descontos no salario desta pessoa: cada um ve os proprios (a gestao escolhe a pessoa).
+  const { discounts } = useSalaryDiscounts();
+  const myDiscounts = discountsOf(discounts, professionalId).filter((item) => item.status === "ativo" ? item.month === month || !item.ackAt : item.month === month);
+  const monthDiscountTotal = discountsOf(discounts, professionalId)
+    .filter((item) => item.status === "ativo" && item.month === month)
+    .reduce((sum, item) => sum + item.amount, 0);
 
   function print() {
     printHtml(
@@ -38,7 +46,14 @@ export default function StatementPage() {
            (item) =>
              `<tr><td>${formatDate(item.date)}</td><td>${escapeHtml(item.clientName)}</td><td>${escapeHtml(item.procedureName)}</td><td class="n">${formatMoney(item.price)}</td><td class="n">${formatMoney(item.commission ?? 0)}</td></tr>`,
          )
-         .join("")}<tr class="total"><td colspan="3">Total (${rows.length} atendimento(s))</td><td class="n">${formatMoney(revenue)}</td><td class="n">${formatMoney(commission)}</td></tr></tbody></table>`,
+         .join("")}<tr class="total"><td colspan="3">Total (${rows.length} atendimento(s))</td><td class="n">${formatMoney(revenue)}</td><td class="n">${formatMoney(commission)}</td></tr></tbody></table>${
+        monthDiscountTotal > 0
+          ? `<p>Descontos no salário em ${escapeHtml(monthLabel(month))}: <strong>− ${formatMoney(monthDiscountTotal)}</strong></p><ul>${myDiscounts
+              .filter((item) => item.status === "ativo" && item.month === month)
+              .map((item) => `<li>${escapeHtml(item.reason)}: ${formatMoney(item.amount)}</li>`)
+              .join("")}</ul>`
+          : ""
+      }`,
     );
   }
 
@@ -50,7 +65,7 @@ export default function StatementPage() {
             <SelectTrigger className="w-52" aria-label="Profissional">
               <SelectValue />
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent className="max-w-[calc(100vw-2rem)]">
               {members
                 .filter((member) => member.active && attends(member))
                 .map((member) => (
@@ -70,7 +85,7 @@ export default function StatementPage() {
             <ChevronRight />
           </Button>
         </div>
-        <Button onClick={print} disabled={rows.length === 0}>
+        <Button onClick={print} disabled={rows.length === 0 && monthDiscountTotal === 0}>
           <Printer /> Imprimir / PDF
         </Button>
       </PageHeader>
@@ -81,7 +96,7 @@ export default function StatementPage() {
         <EmptyState icon={Wallet} title="Nenhum atendimento concluído neste mês" description="Os atendimentos concluídos aparecem aqui com a comissão de cada um." />
       ) : (
         <>
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid gap-3 md:grid-cols-3">
             <Card>
               <CardContent className="pt-4">
                 <p className="text-sm text-muted-foreground">Atendimentos</p>
@@ -105,7 +120,7 @@ export default function StatementPage() {
             {rows.map((item) => (
               <div key={item.id} className="flex flex-wrap items-center gap-2 rounded-lg border bg-card px-3 py-2 text-sm">
                 <span className="w-20 shrink-0 text-muted-foreground tabular-nums">{formatDate(item.date)}</span>
-                <span className="min-w-0 flex-1 truncate">
+                <span className="min-w-32 flex-1 break-words sm:min-w-0 sm:truncate">
                   {item.clientName} · {item.procedureName}
                 </span>
                 <span className="tabular-nums">{formatMoney(item.price)}</span>
@@ -115,6 +130,8 @@ export default function StatementPage() {
           </div>
         </>
       )}
+
+      <DiscountsPanel discounts={myDiscounts} ownerId={professionalId} />
     </>
   );
 }
