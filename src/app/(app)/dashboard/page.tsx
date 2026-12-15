@@ -14,7 +14,6 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
-import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import { toast } from "sonner";
 import { FlowerWatermark } from "@/components/brand-mark";
 import { DayChecklist } from "@/components/agenda/day-checklist";
@@ -24,7 +23,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart";
+import { IncomeExpenseChart } from "@/components/charts/lazy-charts";
 import { InsightsList } from "@/components/finance/insights";
 import { useAppointmentsBetween, useMembers, useProcedures, useProducts } from "@/hooks/use-clinic";
 import { useFinanceData } from "@/hooks/use-finance";
@@ -34,11 +33,6 @@ import { earningsByProfessional, incomeBetween, monthlySeries, summarize, topPro
 import { errorMessage } from "@/lib/firebase";
 import { formatDateLong, formatMoney, monthLabel, monthRange, todayISO } from "@/lib/format";
 import { noticeVisible, type Notice, type Purchase, type Transaction, type WithId } from "@/lib/types";
-
-const chartConfig = {
-  income: { label: "Receitas", color: "var(--chart-1)" },
-  expense: { label: "Despesas", color: "var(--chart-2)" },
-} satisfies ChartConfig;
 
 /** Avisos de gestao no Inicio: meses superados, perdas da semana, pagamentos em aberto e baixas de estoque. */
 function ManagementAlerts() {
@@ -140,17 +134,7 @@ function AdminCharts({ today }: { today: string }) {
           {loading ? (
             <LoadingBlock />
           ) : (
-            <ChartContainer config={chartConfig} className="aspect-auto h-60 w-full">
-              <BarChart data={series} accessibilityLayer>
-                <CartesianGrid vertical={false} />
-                <XAxis dataKey="label" tickLine={false} axisLine={false} />
-                <YAxis tickLine={false} axisLine={false} width={44} tickFormatter={(value: number) => (value >= 1000 ? `${value / 1000}k` : String(value))} />
-                <ChartTooltip content={<ChartTooltipContent />} />
-                <ChartLegend content={<ChartLegendContent />} />
-                <Bar dataKey="income" fill="var(--color-income)" radius={4} />
-                <Bar dataKey="expense" fill="var(--color-expense)" radius={4} />
-              </BarChart>
-            </ChartContainer>
+            <IncomeExpenseChart data={series} className="aspect-auto h-60 w-full" />
           )}
         </CardContent>
       </Card>

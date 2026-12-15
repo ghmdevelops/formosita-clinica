@@ -19,6 +19,8 @@ export default function manifest(): MetadataRoute.Manifest {
     theme_color: "#265c40",
     categories: ["health", "lifestyle", "business"],
     prefer_related_applications: false,
+    // Tocar numa notificacao ou num atalho reaproveita a janela que ja esta aberta, em vez de abrir outra.
+    launch_handler: { client_mode: ["navigate-existing", "auto"] },
     icons: [
       { src: "/icons/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
       { src: "/icons/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },

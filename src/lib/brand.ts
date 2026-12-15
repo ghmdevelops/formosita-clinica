@@ -30,7 +30,7 @@ export const BRAND = {
   ],
 } as const;
 
-/** Endereco publico do site (defina NEXT_PUBLIC_APP_URL em producao). */
+/** Endereco publico do site. Na Vercel vem sozinho do dominio do projeto (next.config.ts); defina NEXT_PUBLIC_APP_URL se usar dominio proprio ou outra hospedagem. */
 export const SITE_URL = (process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3100").replace(/\/$/, "");
 
 export const CLINIC_ADDRESS = `${CLINIC.street} - ${CLINIC.district}, ${CLINIC.city} - ${CLINIC.state}, ${CLINIC.zip}`;

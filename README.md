@@ -26,7 +26,7 @@ Depois abra `/cadastro`, crie a clínica (você vira o administrador) e, no Iní
 | `npm run dev` / `npm run build` / `npm start` | desenvolver, compilar e rodar a versão compilada (porta 3100) |
 | `npm run lint` / `npm run typecheck` | conferir o código |
 | `npm test` | testes automáticos (regras do banco e cálculos) |
-| `npm run icons` | gerar de novo os ícones do app |
+| `npm run icons` | gerar de novo os ícones do app e as telas de abertura do iPhone/iPad |
 
 ## O que o sistema faz
 
@@ -42,7 +42,7 @@ O administrador acessa tudo. Gerente, recepção, profissional e apoio começam 
 
 ## Variáveis de ambiente
 
-Estão comentadas em `.env.example`. As do Firebase são obrigatórias; `NEXT_PUBLIC_APP_URL` (endereço do site, com https) vale para os links enviados por SMS, para o cartão de compartilhamento e para o Google; as de automação, de exclusão de login (LGPD), de e-mail e de verificação do Google Search Console são opcionais. Na Vercel, configure no painel do projeto.
+Estão comentadas em `.env.example`. As do Firebase são obrigatórias; `NEXT_PUBLIC_APP_URL` (endereço do site, com https) vale para os links enviados por SMS, para o cartão de compartilhamento e para o Google. Na Vercel ela pode ficar vazia: o sistema usa o endereço do próprio projeto (`next.config.ts`), e fora da Vercel, sem ela, o cartão de compartilhamento aponta para `localhost` e não aparece no WhatsApp; as de automação, de exclusão de login (LGPD), de e-mail e de verificação do Google Search Console são opcionais. Na Vercel, configure no painel do projeto.
 
 ## Rotinas automáticas (opcional)
 
@@ -50,6 +50,16 @@ Estão comentadas em `.env.example`. As do Firebase são obrigatórias; `NEXT_PU
 - **Marcação na hora pelo site (fora do expediente):** ligue em **Configurações → Receber pedidos de agendamento pela internet → Marcar na hora**, escolha a hora em que começa e termina (padrão: 20:00 até a abertura) e, se quiser, marque procedimentos como **só por pedido** (em Procedimentos). Dentro da faixa, quem agendar já fica com o horário marcado, nos dias e horários livres; no resto do dia continua sendo pedido para a recepção confirmar. Precisa de acesso do servidor aos dados da clínica: `FIREBASE_SERVICE_ACCOUNT` (ou o login de automação do `.env.example`). Sem isso, o site segue recebendo pedidos normalmente e Configurações avisa.
 - **Resumo mensal do dono:** ligue em **Configurações → Resumo mensal do dono**. O envio sai no dia 1, de manhã, pelo agendador do `vercel.json`, que precisa de `CRON_SECRET` na hospedagem e de acesso do servidor aos dados da clínica: configure `FIREBASE_SERVICE_ACCOUNT` (ou o login de automação do `.env.example`). O botão "Enviar o do mês passado agora" testa o e-mail.
 - **Aviso de falhas:** com `RESEND_API_KEY` e `ALERT_EMAIL`, uma tela que quebrar manda um e-mail ao responsável. Sem e-mail, o erro continua nos logs da Vercel (procure por `[falha]`).
+
+## Compartilhar o link (WhatsApp, Instagram...)
+
+O link do site, do agendamento (`/agendar`) e de cada procedimento aparece com uma imagem de anúncio (marca, frase e um "pedaço" do agendamento; no procedimento, o valor e a duração). O desenho está em `src/lib/og.tsx` e as imagens em `opengraph-image.tsx` (site, `/agendar` e `/servicos/[slug]`); as fontes ficam em `src/assets/fonts`. O WhatsApp guarda a prévia de cada link: depois de mudar a imagem, envie o link com `?v=2` no final (ou outro número) para ele buscar de novo. No Facebook e no Instagram, use o "Depurador de compartilhamento" da Meta.
+
+## App instalado (PWA)
+
+- **Abertura:** ao abrir como aplicativo, uma tela da marca (o ícone com a flor girando) cobre o carregamento e esmaece quando o login e os dados da clínica estão prontos (`src/components/boot-splash.tsx`). No navegador comum ela não aparece. No iPhone e no iPad, a abertura do sistema usa as imagens de `public/splash`: para mudar a marca ou incluir um aparelho novo, edite `src/lib/splash-screens.ts` e rode `npm run icons`.
+- **Velocidade:** `public/sw.js` guarda no aparelho os arquivos do sistema (da 2ª abertura em diante quase nada é baixado), abre a última cópia da tela se a internet estiver lenta e procura versão nova toda vez que o app volta para a tela. Os gráficos só carregam depois que a tela abre. **Ao mudar o `sw.js`, troque o `VERSION`** dele, para os aparelhos descartarem os arquivos antigos.
+- **Sem internet:** as telas já visitadas abrem da cópia; as outras mostram `public/offline.html`, que recarrega sozinha quando a internet volta.
 
 ## Pastas
 

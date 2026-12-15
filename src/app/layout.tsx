@@ -2,12 +2,15 @@ import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { ThemeProvider } from "next-themes";
 import { AuthProvider } from "@/components/auth-provider";
+import { BootSplash } from "@/components/boot-splash";
+import { BootSplashGate } from "@/components/boot-splash-gate";
 import { ErrorReporter } from "@/components/error-reporter";
 import { PwaRegister } from "@/components/pwa-register";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { BRAND, SITE_URL } from "@/lib/brand";
 import { businessSchema, jsonLd, WEBSITE_SCHEMA } from "@/lib/seo";
+import { SPLASH_SCREENS, splashFile, splashMedia } from "@/lib/splash-screens";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -20,6 +23,8 @@ const geistMono = Geist_Mono({
   variable: "--font-geist-mono",
   subsets: ["latin"],
   display: "swap",
+  // Poucas telas usam a fonte de codigo: so baixa quando a tela precisa (sem pre-carregar nas demais, que e o primeiro carregamento do app).
+  preload: false,
 });
 
 const SHARE_TITLE = `${BRAND.name}: ${BRAND.tagline}`;
@@ -53,8 +58,25 @@ export const metadata: Metadata = {
   // Codigo de verificacao do Google Search Console (opcional: NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION).
   verification: process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION ? { google: process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION } : undefined,
   formatDetection: { telephone: false, email: false, address: false },
-  appleWebApp: { capable: true, title: BRAND.short, statusBarStyle: "default" },
+  // O Next so escreve "mobile-web-app-capable"; o Safari mais antigo do iPhone ainda procura esta.
+  other: { "apple-mobile-web-app-capable": "yes" },
+  // iPhone/iPad: a imagem de abertura do app instalado (uma para cada tamanho de tela e tema; so o aparelho certo baixa a dele).
+  appleWebApp: {
+    capable: true,
+    title: BRAND.short,
+    statusBarStyle: "default",
+    startupImage: SPLASH_SCREENS.flatMap((screen) => (["light", "dark"] as const).map((theme) => ({ url: `/splash/${splashFile(screen, theme)}`, media: splashMedia(screen, theme) }))),
+  },
 };
+
+/** Servidor do banco em tempo real (so o endereco, sem caminho): a conexao com ele abre enquanto a pagina ainda carrega. */
+const DATABASE_ORIGIN = (() => {
+  try {
+    return new URL(process.env.NEXT_PUBLIC_FIREBASE_DATABASE_URL ?? "").origin;
+  } catch {
+    return "";
+  }
+})();
 
 export const viewport: Viewport = {
   width: "device-width",
@@ -76,12 +98,18 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         {/* Abre as conexoes do login (Firebase) enquanto a pagina carrega: o primeiro acesso fica mais rapido. */}
         <link rel="preconnect" href="https://identitytoolkit.googleapis.com" crossOrigin="anonymous" />
         <link rel="preconnect" href="https://securetoken.googleapis.com" crossOrigin="anonymous" />
+        {DATABASE_ORIGIN && <link rel="preconnect" href={DATABASE_ORIGIN} crossOrigin="anonymous" />}
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(structuredData) }} />
       </head>
       <body className="min-h-full flex flex-col">
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
+          {/* Abertura do app instalado: no HTML, logo depois do script do tema (para ja nascer claro ou escuro). */}
+          <BootSplash />
           <TooltipProvider>
-            <AuthProvider>{children}</AuthProvider>
+            <AuthProvider>
+              <BootSplashGate />
+              {children}
+            </AuthProvider>
           </TooltipProvider>
           <Toaster position="top-center" richColors />
         </ThemeProvider>

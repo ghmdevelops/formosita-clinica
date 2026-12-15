@@ -3,7 +3,7 @@ import { pageMetadata } from "@/lib/seo";
 export const metadata = pageMetadata({
   title: "Agende seu horário online",
   description:
-    "Escolha o procedimento, o dia e um horário livre no Formosita - Centro de Estética. Sem ligação e sem fila: você envia o pedido e a clínica confirma com você.",
+    "Escolha o procedimento, veja só os horários livres e agende pelo celular. Sem ligação e sem fila, no Formosita - Centro de Estética.",
   path: "/agendar",
 });
 

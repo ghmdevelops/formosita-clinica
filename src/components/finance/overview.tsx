@@ -1,22 +1,12 @@
 "use client";
 
 import { CalendarCheck, Receipt, UserX } from "lucide-react";
-import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import { StatCard } from "@/components/shared";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart";
+import { DailyIncomeChart, IncomeExpenseChart } from "@/components/charts/lazy-charts";
 import { dailyIncome, expensesByCategory, incomeByMethod, lossSummary, monthlySeries, topProcedures } from "@/lib/finance";
 import { formatMoney, monthLabel, monthRange } from "@/lib/format";
 import { PAYMENT_LABEL, type Appointment, type Transaction } from "@/lib/types";
-
-const yearConfig = {
-  income: { label: "Receitas", color: "var(--chart-1)" },
-  expense: { label: "Despesas", color: "var(--chart-2)" },
-} satisfies ChartConfig;
-
-const dailyConfig = { value: { label: "Receita", color: "var(--chart-1)" } } satisfies ChartConfig;
-
-const axisMoney = (value: number) => (value >= 1000 ? `${value / 1000}k` : String(value));
 
 function Bars({ rows, empty }: { rows: { label: string; value: number }[]; empty: string }) {
   const max = Math.max(1, ...rows.map((row) => row.value));
@@ -89,17 +79,7 @@ export function FinanceOverview({
           <CardDescription>Últimos 12 meses até o mês escolhido, somente valores já pagos.</CardDescription>
         </CardHeader>
         <CardContent>
-          <ChartContainer config={yearConfig} className="aspect-auto h-64 w-full">
-            <BarChart data={series} accessibilityLayer>
-              <CartesianGrid vertical={false} />
-              <XAxis dataKey="label" tickLine={false} axisLine={false} />
-              <YAxis tickLine={false} axisLine={false} width={44} tickFormatter={axisMoney} />
-              <ChartTooltip content={<ChartTooltipContent />} />
-              <ChartLegend content={<ChartLegendContent />} />
-              <Bar dataKey="income" fill="var(--color-income)" radius={4} />
-              <Bar dataKey="expense" fill="var(--color-expense)" radius={4} />
-            </BarChart>
-          </ChartContainer>
+          <IncomeExpenseChart data={series} className="aspect-auto h-64 w-full" />
         </CardContent>
       </Card>
 
@@ -109,15 +89,7 @@ export function FinanceOverview({
           <CardDescription>Quanto entrou em cada dia de {monthLabel(month)}.</CardDescription>
         </CardHeader>
         <CardContent>
-          <ChartContainer config={dailyConfig} className="aspect-auto h-52 w-full">
-            <BarChart data={days} accessibilityLayer>
-              <CartesianGrid vertical={false} />
-              <XAxis dataKey="day" tickLine={false} axisLine={false} interval={1} />
-              <YAxis tickLine={false} axisLine={false} width={44} tickFormatter={axisMoney} />
-              <ChartTooltip content={<ChartTooltipContent />} />
-              <Bar dataKey="value" fill="var(--color-value)" radius={3} />
-            </BarChart>
-          </ChartContainer>
+          <DailyIncomeChart data={days} className="aspect-auto h-52 w-full" />
         </CardContent>
       </Card>
 

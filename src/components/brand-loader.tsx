@@ -33,11 +33,12 @@ export function MiniLoader({ className }: { className?: string }) {
 /**
  * Versao media, para blocos e telas em carregamento: a flor desabrocha em espiral, o miolo pulsa como um coracao, um anel se espalha e
  * as petalas se fecham de novo. A cor e a do tema (`text-primary`); o tamanho vem da classe. `decorative`: sem texto para leitor de tela
- * (quando quem usa ja tem o proprio aviso).
+ * (quando quem usa ja tem o proprio aviso). `still`: a flor fica aberta (como no icone do app) e so gira bem devagar, com o miolo
+ * respirando e um anel se espalhando: e a da tela de abertura do app instalado (components/boot-splash.tsx).
  */
-export function BrandLoader({ className, label = "Carregando", decorative = false }: { className?: string; label?: string; decorative?: boolean }) {
+export function BrandLoader({ className, label = "Carregando", decorative = false, still = false }: { className?: string; label?: string; decorative?: boolean; still?: boolean }) {
   return (
-    <span role={decorative ? undefined : "status"} aria-hidden={decorative || undefined} className={cn("fm-flower fm-bloom size-14 text-primary", className)}>
+    <span role={decorative ? undefined : "status"} aria-hidden={decorative || undefined} className={cn("fm-flower size-14 text-primary", still ? "fm-open" : "fm-bloom", className)}>
       <span className="fm-halo" />
       <span className="fm-turn">
         <Petals />

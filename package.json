@@ -10,7 +10,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test \"src/**/*.test.ts\" \"tests/**/*.test.ts\"",
     "test:integration": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --use-system-ca --env-file=.env.local --import ./tests/integration/alias-hooks.mjs --test tests/integration/actions.e2e.ts",
-    "icons": "node scripts/generate-icons.mjs"
+    "icons": "node scripts/generate-icons.mjs && node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/generate-splash.mjs"
   },
   "dependencies": {
     "class-variance-authority": "^0.7.1",
