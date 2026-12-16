@@ -27,7 +27,7 @@ const attendsAfter = (member: Pick<Member, "role" | "attends">, role: Role): boo
 /**
  * Ficha do funcionario (so o administrador): dados, acesso, comissao e, na outra aba, salario e dados para pagar. O salario fica
  * na conta "Salario" da pessoa em Contas da empresa, que so a gestao le (a lista de equipe e visivel a todos, entao nao entra ali).
- * `locked`: o dono e o proprio usuario nao mudam o proprio acesso nem se desativam.
+ * `locked`: o proprio usuario nao muda o proprio acesso nem se desativa, e dono ou socio so e alterado por outro dono ou socio.
  */
 export function MemberDialog({ member, bills, locked, tab = "dados", onClose }: { member: WithId<Member>; bills: WithId<Bill>[]; locked: boolean; tab?: "dados" | "salario"; onClose: () => void }) {
   const session = useSession();
@@ -181,7 +181,7 @@ export function MemberDialog({ member, bills, locked, tab = "dados", onClose }: 
                   Acesso ativo
                   <Switch checked={data.active} disabled={locked} onCheckedChange={(active) => setD({ active })} />
                 </label>
-                {locked && <p className="text-xs text-muted-foreground">O dono e o seu próprio usuário não mudam o acesso nem se desativam.</p>}
+                {locked && <p className="text-xs text-muted-foreground">Você não muda o seu próprio acesso nem se desativa, e só um dono ou sócio muda o acesso de outro dono ou sócio.</p>}
               </div>
             </TabsContent>
 

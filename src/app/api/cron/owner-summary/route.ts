@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { parseEmails, summaryHtml, summarySubject, summaryText } from "@/lib/owner-summary";
+import { ownersOf } from "@/lib/owners";
 import { serverClinicIds, serverDb } from "@/lib/server/clinic-access";
 import { mailConfigured, sendMail } from "@/lib/server/mailer";
 import { lastClosedMonth, loadMonthlySummary } from "@/lib/server/owner-summary";
@@ -35,7 +36,11 @@ export async function GET(request: Request) {
         continue;
       }
       let recipients = parseEmails(info.summaryEmails);
-      if (recipients.length === 0 && info.ownerId) recipients = parseEmails((await db.get<Member>(`clinics/${clinicId}/members/${info.ownerId}`))?.email);
+      // Sem lista de e-mails em Configuracoes: vai para todos os donos e socios (quem criou a clinica e quem foi marcado na Equipe).
+      if (recipients.length === 0 && info.ownerId) {
+        const members = Object.entries((await db.get<Record<string, Member>>(`clinics/${clinicId}/members`)) ?? {}).map(([id, member]) => ({ ...member, id }));
+        recipients = parseEmails(ownersOf(members, { ownerId: info.ownerId }).map((owner) => owner.email).join(","));
+      }
       if (recipients.length === 0) {
         results[clinicId] = "sem destinatário";
         continue;

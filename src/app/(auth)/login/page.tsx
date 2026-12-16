@@ -15,18 +15,35 @@ import { toast } from "sonner";
 import { useAuth } from "@/components/auth-provider";
 import { BrandLoader } from "@/components/brand-loader";
 import { MfaChallenge } from "@/components/mfa/challenge";
-import { AuthHeader, AuthTabs, Field, GoogleButton, OrDivider, PasswordInput, SubmitButton } from "@/components/shared";
+import { AuthHeader, AuthTabs, Field, GoogleButton, GoogleConsent, OrDivider, PasswordInput, SubmitButton } from "@/components/shared";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { continueWithGoogle } from "@/lib/actions";
+import { POLICY_VERSION } from "@/lib/brand";
+import { useClinic } from "@/lib/clinic-context";
+import { storePreference } from "@/lib/cookie-consent";
+import { needsEmailConfirmation, sendConfirmationEmail } from "@/lib/email-confirmation";
 import { errorMessage, firebase } from "@/lib/firebase";
 import { clearLoginNotice, LOGIN_NOTICE_TEXT, readLoginNotice } from "@/lib/login-notice";
 import { mfaResolverFrom } from "@/lib/mfa-client";
 
 const REMEMBERED_EMAIL_KEY = "formosita:remembered-email";
+
+/**
+ * Para onde ir depois de entrar: o `?next=` do endereco (ex.: voltar ao agendamento), so se for um caminho deste site. Qualquer outra
+ * coisa (outro site, "//", barras invertidas) e ignorada e a pessoa cai no Inicio.
+ */
+function nextPath(): string {
+  const next = new URLSearchParams(window.location.search).get("next") ?? "";
+  return /^\/(?![/\\])[\w\-./?=&%]*$/.test(next) ? next : "/dashboard";
+}
+
+const noStore = () => () => undefined;
+/** Chegou pelo botao da pagina de confirmacao do e-mail (`?confirmado=1`)? No servidor (e na hidratacao) e falso. */
+const cameFromConfirmation = () => new URLSearchParams(window.location.search).get("confirmado") === "1";
 
 function subscribeToStorage(onChange: () => void) {
   window.addEventListener("storage", onChange);
@@ -62,7 +79,7 @@ export default function LoginPage() {
   useEffect(() => {
     if (user) {
       clearLoginNotice();
-      router.replace("/dashboard");
+      router.replace(nextPath());
     }
   }, [user, router]);
 
@@ -88,24 +105,23 @@ function LoginForm() {
   // Conta com verificacao em duas etapas: depois da senha (ou do Google) falta o codigo do aplicativo.
   const [resolver, setResolver] = useState<MultiFactorResolver | null>(null);
   const notice = useLoginNotice();
+  const confirmed = useSyncExternalStore(noStore, cameFromConfirmation, () => false);
+  // A clinica do site: quem entra com o Google pela primeira vez ja ganha a conta de cliente nela.
+  const { clinicId } = useClinic();
 
   const email = typedEmail ?? remembered;
 
+  /** Lembra o e-mail neste aparelho so se a pessoa aceitou os cookies de preferencias (senao apaga o que houver). */
   function rememberEmail() {
-    try {
-      if (keepSignedIn) localStorage.setItem(REMEMBERED_EMAIL_KEY, email.trim());
-      else localStorage.removeItem(REMEMBERED_EMAIL_KEY);
-    } catch {
-      // Armazenamento bloqueado (modo privado): so nao lembramos o e-mail.
-    }
+    storePreference(REMEMBERED_EMAIL_KEY, keepSignedIn ? email.trim() : null);
   }
 
   async function google() {
     setError("");
     setGooglePending(true);
     try {
-      // No primeiro acesso a pessoa segue para "Concluir cadastro" (celular, nascimento e aceite da politica).
-      await continueWithGoogle();
+      // No primeiro acesso a conta de cliente e criada na hora e a pessoa ja entra; o painel avisa para concluir o cadastro.
+      await continueWithGoogle(clinicId ? { clinicId, consentVersion: POLICY_VERSION } : undefined);
     } catch (cause) {
       const needsCode = mfaResolverFrom(cause);
       if (needsCode) setResolver(needsCode);
@@ -122,12 +138,15 @@ function LoginForm() {
       const { auth } = firebase();
       // Local: a sessao sobrevive ao fechar o navegador. Sessao: termina ao fechar a aba/janela.
       await setPersistence(auth, keepSignedIn ? browserLocalPersistence : browserSessionPersistence);
-      await signInWithEmailAndPassword(auth, email.trim(), password);
+      const { user: signedIn } = await signInWithEmailAndPassword(auth, email.trim(), password);
       rememberEmail();
+      // E-mail ainda nao confirmado: a cada entrada vai um link novo (a tela seguinte explica e libera quando ele for aberto).
+      if (needsEmailConfirmation(signedIn)) void sendConfirmationEmail(signedIn).catch(() => undefined);
     } catch (cause) {
       const needsCode = mfaResolverFrom(cause);
       if (needsCode) setResolver(needsCode);
-      else setError(errorMessage(cause));
+      // Senha recusada: quem criou a conta com o Google nao tem senha aqui.
+      else setError((cause as { code?: string } | null)?.code === "auth/invalid-credential" ? "E-mail ou senha incorretos. Se você criou a conta com o Google, use “Continuar com Google”." : errorMessage(cause));
       setPending(false);
     }
   }
@@ -165,6 +184,11 @@ function LoginForm() {
       <AuthHeader title="Bem-vindo de volta" description="Entre para ver seus agendamentos ou acessar a gestão da clínica." />
 
       <form onSubmit={submit} className="mt-8 grid gap-5">
+        {confirmed && (
+          <Alert>
+            <AlertDescription>E-mail confirmado. Entre para continuar.</AlertDescription>
+          </Alert>
+        )}
         {notice && (
           <Alert>
             <AlertDescription>{LOGIN_NOTICE_TEXT[notice]}</AlertDescription>
@@ -221,7 +245,10 @@ function LoginForm() {
           Entrar
         </SubmitButton>
         <OrDivider />
-        <GoogleButton pending={googlePending} onClick={google} />
+        <div className="grid gap-2">
+          <GoogleButton pending={googlePending} onClick={google} />
+          <GoogleConsent />
+        </div>
       </form>
 
       <div className="mt-8 grid gap-2 text-center text-sm text-muted-foreground">
@@ -232,9 +259,9 @@ function LoginForm() {
           </Link>
         </p>
         <p className="text-xs">
-          Tem uma clínica ou recebeu um convite da equipe?{" "}
+          Recebeu um convite para a equipe da clínica?{" "}
           <Link href="/cadastro" className="underline underline-offset-4 hover:text-foreground">
-            Cadastre-se aqui
+            Entrar com o convite
           </Link>
         </p>
       </div>

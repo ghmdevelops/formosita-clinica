@@ -1,9 +1,15 @@
 // Service worker do PWA. Escrito a mao (sem Workbox) para deixar as estrategias de cache explicitas.
-// Troque a versao para descartar de vez os caches antigos em um novo deploy (os arquivos de _next/static tem hash no nome e nunca ficam velhos).
+//
+// BUILD e carimbado sozinho a cada `npm run build` (scripts/stamp-build.mjs): como o arquivo muda a cada publicacao, o navegador instala
+// o service worker novo sozinho, e ele avisa as telas abertas para se atualizarem (ver "activate"). Ninguem precisa limpar cache.
+const BUILD = "20261216204834-local";
+// Troque a versao so para descartar de vez os caches guardados (os arquivos de _next/static tem hash no nome e nunca ficam velhos).
 const VERSION = "v5";
 const STATIC_CACHE = `static-${VERSION}`; // _next/static: o nome tem hash, entao nunca muda. Cache primeiro.
 const ASSET_CACHE = `assets-${VERSION}`; // icones e telas de abertura: usa a copia e atualiza por tras.
 const PAGES_CACHE = `pages-${VERSION}`; // ultima copia de cada tela: abre mesmo sem internet.
+// Marca de que o service worker anterior ja era desta geracao (a das telas que se atualizam sozinhas). Ver "activate".
+const META_CACHE = "fm-meta";
 const OFFLINE_URL = "/offline.html";
 // Com uma copia guardada, a tela espera a rede so este tempo (ms) antes de abrir a copia: internet ruim nao deixa o app em branco.
 const NAVIGATION_WAIT = 3500;
@@ -24,12 +30,49 @@ self.addEventListener("activate", (event) => {
     (async () => {
       // A rede ja comeca a buscar a tela enquanto o service worker acorda: abrir o app fica mais rapido.
       if (self.registration.navigationPreload) await self.registration.navigationPreload.enable().catch(() => undefined);
-      const keep = new Set([STATIC_CACHE, ASSET_CACHE, PAGES_CACHE]);
+      // O service worker que estava antes ja era desta geracao? Se nao era, as telas abertas sao de uma versao antiga do sistema.
+      const sameGeneration = await caches.has(META_CACHE);
+      const keep = new Set([STATIC_CACHE, ASSET_CACHE, META_CACHE]);
+      // As copias das telas (PAGES_CACHE) sao da publicacao anterior: saem junto com os caches de versoes antigas e voltam conforme o uso.
       for (const key of await caches.keys()) if (!keep.has(key)) await caches.delete(key);
+      await (await caches.open(META_CACHE)).put("/__build", new Response(BUILD));
       await self.clients.claim();
+      // Sem esperar aqui dentro: enquanto a ativacao nao termina, os pedidos das telas ficam na fila.
+      void refreshOpenWindows(!sameGeneration);
     })(),
   );
 });
+
+/**
+ * Publicacao nova no ar: cada tela aberta e avisada. As telas desta geracao respondem e escolhem a hora de recarregar (nao atrapalham
+ * quem esta digitando). `forceSilent`: na troca de uma versao antiga do sistema (de antes das telas que se atualizam sozinhas), a tela
+ * que nao responde e recarregada daqui, para ja abrir na versao nova. Dali em diante, tela que nao responde esta so adormecida em
+ * segundo plano: ela confere a versao sozinha quando voltar.
+ */
+async function refreshOpenWindows(forceSilent) {
+  const windows = await self.clients.matchAll({ type: "window" });
+  await Promise.all(
+    windows.map(async (client) => {
+      try {
+        if (!(await answers(client)) && forceSilent) await client.navigate(client.url);
+      } catch {
+        // A tela fechou no meio do caminho, ou o navegador nao deixa recarregar daqui: ela se atualiza na proxima vez que abrir.
+      }
+    }),
+  ).catch(() => undefined);
+}
+
+function answers(client) {
+  return new Promise((resolve) => {
+    const channel = new MessageChannel();
+    const timer = setTimeout(() => resolve(false), 2000);
+    channel.port1.onmessage = () => {
+      clearTimeout(timer);
+      resolve(true);
+    };
+    client.postMessage({ type: "SW_ACTIVATED", build: BUILD }, [channel.port2]);
+  });
+}
 
 // Quem quiser trocar de versao na hora manda "SKIP_WAITING".
 self.addEventListener("message", (event) => {

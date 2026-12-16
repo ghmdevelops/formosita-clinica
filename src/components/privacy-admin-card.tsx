@@ -13,7 +13,8 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useList } from "@/hooks/use-realtime";
 import { eraseClientData, exportBackup, logAudit, patchItem } from "@/lib/actions";
-import { errorMessage, firebase } from "@/lib/firebase";
+import { eraseLogin } from "@/lib/client-access";
+import { errorMessage } from "@/lib/firebase";
 import { downloadJson, formatDateTime, todayISO } from "@/lib/format";
 import type { PrivacyRequest, WithId } from "@/lib/types";
 
@@ -42,23 +43,9 @@ export function PrivacyAdminCard() {
   async function erase(item: WithId<PrivacyRequest>) {
     try {
       const { anonymized } = await eraseClientData(session, item);
-      const token = await firebase().auth.currentUser?.getIdToken();
-      const response = await fetch("/api/privacy/erase-login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token ?? ""}` },
-        body: JSON.stringify({ clinicId: session.clinicId, uid: item.uid }),
-      }).catch(() => null);
-      if (response?.ok) {
-        toast.success(`Dados de ${item.name} excluídos, incluindo o login. ${anonymized} atendimento(s) ficaram anônimos no histórico.`);
-      } else {
-        const body = response ? ((await response.json().catch(() => ({}))) as { error?: string }) : {};
-        toast.warning(
-          body.error && body.error !== "service_account_not_configured"
-            ? `Dados da clínica excluídos, mas o login não: ${body.error}`
-            : "Dados da clínica excluídos. Falta remover o login: Firebase → Authentication → procure o e-mail e exclua (ou configure FIREBASE_SERVICE_ACCOUNT para fazer isso sozinho).",
-          { duration: 12000 },
-        );
-      }
+      const login = await eraseLogin(session.clinicId, item.uid);
+      if (login.ok) toast.success(`Dados de ${item.name} excluídos, incluindo o login. ${anonymized} atendimento(s) ficaram anônimos no histórico.`);
+      else toast.warning(`Dados da clínica excluídos. ${login.message}`, { duration: 12000 });
     } catch (error) {
       toast.error(errorMessage(error));
     }

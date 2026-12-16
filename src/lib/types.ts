@@ -105,6 +105,11 @@ export interface Member {
   attends?: boolean;
   /** Pode enviar pendencias para outras pessoas da equipe. O admin sempre pode; os demais so se ele liberar. */
   canAssign?: boolean;
+  /**
+   * Dono(a) ou socio(a) da clinica (pode haver mais de um). Quem criou a clinica (`Clinic.ownerId`) conta como dono sem precisar da
+   * marca; "nao" e so para ele dizer que nao e dono (ex.: quem instalou o sistema para outra pessoa). Ver `lib/owners.ts`.
+   */
+  owner?: "dono" | "socio" | "nao";
   active: boolean;
   /** Percentual de comissao sobre procedimentos concluidos (0-100). */
   commissionPct: number;

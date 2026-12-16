@@ -21,7 +21,10 @@ export function firebase() {
       throw new Error("Firebase não configurado: copie .env.example para .env.local e preencha as chaves.");
     }
     const app = getApps()[0] ?? initializeApp(config);
-    services = { auth: getAuth(app), db: getDatabase(app) };
+    const auth = getAuth(app);
+    // Os e-mails do Firebase (confirmar o e-mail, redefinir a senha) saem em portugues.
+    auth.languageCode = "pt-BR";
+    services = { auth, db: getDatabase(app) };
   }
   return services;
 }

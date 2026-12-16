@@ -54,6 +54,7 @@ import { BrandSplash } from "@/components/brand-loader";
 import { BrandMark, FlowerWatermark } from "@/components/brand-mark";
 import { ConfirmationSync } from "@/components/agenda/confirmation-sync";
 import { AccountClientSync } from "@/components/clients/account-client-sync";
+import { ConfirmEmailBanner, EmailConfirmationGate } from "@/components/email-confirmation";
 import { NotificationsBell } from "@/components/notifications-bell";
 import { CommandPalette } from "@/components/command-palette";
 import { IdleGuard } from "@/components/idle-guard";
@@ -79,6 +80,8 @@ import { returnNeedsAttention } from "@/lib/returns";
 import { useUnpaidAppointments } from "@/hooks/use-clinic";
 import { useList, useValue } from "@/hooks/use-realtime";
 import { BRAND } from "@/lib/brand";
+import { storePreference } from "@/lib/cookie-consent";
+import { createdAfterStaffCutoff } from "@/lib/email-confirmation";
 import { amountRemaining } from "@/lib/finance";
 import { firebase } from "@/lib/firebase";
 import { billAttention } from "@/lib/bills";
@@ -117,13 +120,13 @@ const NAV_GROUPS: { id: string; label: string; hrefs: string[] }[] = [
 const NAV: NavItem[] = [
   { href: "/dashboard", label: "Início", icon: LayoutDashboard },
   { href: "/balcao", label: "Balcão", icon: ConciergeBell, area: "balcao" },
-  { href: "/agenda", label: "Agenda", icon: CalendarDays, hiddenForSupport: true, labels: { profissional: "Meu dia" } },
+  { href: "/agenda", label: "Agenda", icon: CalendarDays, area: "agenda", hiddenForSupport: true, labels: { profissional: "Meu dia" } },
   { href: "/retornos", label: "Retornos", icon: Repeat, area: "retornos", hiddenForSupport: true },
   { href: "/orcamentos", label: "Orçamentos", icon: FileText, area: "orcamentos" },
-  { href: "/chat", label: "Agendar por chat", short: "Chat", icon: MessageCircle, area: "atendimento", hiddenForSupport: true },
-  { href: "/solicitacoes", label: "Solicitações", icon: Inbox, area: "atendimento", hiddenForSupport: true },
-  { href: "/espera", label: "Lista de espera", icon: Hourglass, area: "atendimento", hiddenForSupport: true },
-  { href: "/conversas", label: "Conversas", icon: MessagesSquare, area: "atendimento", hiddenForSupport: true },
+  { href: "/chat", label: "Agendar por chat", short: "Chat", icon: MessageCircle, area: "chat", hiddenForSupport: true },
+  { href: "/solicitacoes", label: "Solicitações", icon: Inbox, area: "solicitacoes", hiddenForSupport: true },
+  { href: "/espera", label: "Lista de espera", icon: Hourglass, area: "espera", hiddenForSupport: true },
+  { href: "/conversas", label: "Conversas", icon: MessagesSquare, area: "conversas", hiddenForSupport: true },
   { href: "/clientes", label: "Clientes", icon: Users, area: "clientes", hiddenForSupport: true },
   { href: "/pagamentos", label: "Pagamentos", icon: CreditCard, area: "pagamentos" },
   { href: "/aprovacoes", label: "Aprovações", icon: Stamp, area: "aprovacoes" },
@@ -132,7 +135,7 @@ const NAV: NavItem[] = [
   { href: "/avaliacoes", label: "Avaliações", icon: Star, area: "avaliacoes" },
   { href: "/auditoria", label: "Auditoria", icon: ScrollText, releaseOnly: true },
   { href: "/relacionamento", label: "Relacionamento", short: "Relac.", icon: Gift, area: "relacionamento" },
-  { href: "/extrato", label: "Extrato de ganhos", short: "Extrato", icon: Wallet, roles: ["admin", "gerente", "profissional", "recepcao"], labels: { recepcao: "Meu extrato" } },
+  { href: "/extrato", label: "Extrato de ganhos", short: "Extrato", icon: Wallet, area: "extrato", roles: ["admin", "gerente", "profissional", "recepcao"], labels: { recepcao: "Meu extrato" } },
   { href: "/folha", label: "Pagamento e salários", short: "Salários", icon: HandCoins, area: "folha" },
   { href: "/procedimentos", label: "Procedimentos", icon: Sparkles, area: "procedimentos", hiddenForSupport: true },
   { href: "/estoque", label: "Estoque", icon: Package, area: "estoque", hiddenForSupport: true },
@@ -224,9 +227,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <SessionProvider session={session}>
       <IdleGuard />
-      <SecurityGate>
-        <Chrome>{children}</Chrome>
-      </SecurityGate>
+      {/* Conta nova da equipe so entra com o e-mail confirmado; quem ja usava o sistema ve apenas o aviso (ConfirmEmailBanner). */}
+      <EmailConfirmationGate strict={!!user && createdAfterStaffCutoff(user)}>
+        <SecurityGate>
+          <Chrome>{children}</Chrome>
+        </SecurityGate>
+      </EmailConfirmationGate>
     </SessionProvider>
   );
 }
@@ -237,15 +243,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
  */
 function useBadges(): { badges: Record<string, number>; overdue: { count: number; oldest?: string; total: number } } {
   const { base, uid, role, isAdmin, can } = useSession();
-  const service = can("atendimento");
   // Quem registra pagamentos (ou cuida do financeiro) ve quantos atendimentos concluidos ainda nao foram pagos.
   const payments = useUnpaidAppointments(can("pagamentos") || can("financeiro"));
   const notices = useList<Notice>(`${base}/notices`);
-  const requests = useList<BookingRequest>(service ? `${base}/bookingRequests` : null, { orderBy: "status", equalTo: "novo" });
+  const requests = useList<BookingRequest>(can("solicitacoes") ? `${base}/bookingRequests` : null, { orderBy: "status", equalTo: "novo" });
   const intakes = useList<IntakeLink>(can("clientes") ? `${base}/intakeLinks` : null, { orderBy: "status", equalTo: "preenchido" });
-  const chats = useList<ChatThread>(service ? `${base}/chats` : null);
+  const chats = useList<ChatThread>(can("conversas") ? `${base}/chats` : null);
   const reviews = useList<ReviewLink>(can("avaliacoes") ? `${base}/reviewLinks` : null, { orderBy: "status", equalTo: "respondido" });
-  const waiting = useList<WaitlistEntry>(service ? `${base}/waitlist` : null, { orderBy: "status", equalTo: "aguardando" });
+  const waiting = useList<WaitlistEntry>(can("espera") ? `${base}/waitlist` : null, { orderBy: "status", equalTo: "aguardando" });
   // Orcamentos aprovados pelo cliente que ainda esperam horario.
   const approvedQuotes = useList<Quote>(can("orcamentos") ? `${base}/quotes` : null, { orderBy: "status", equalTo: "aprovado" });
   // Pendencias dirigidas a mim que ainda nao confirmei ("Estou ciente"): todo mundo da equipe le as proprias.
@@ -337,7 +342,7 @@ function NavLinks({ items, badges, onNavigate }: { items: NavItem[]; badges: Rec
               onClick={() => {
                 const next = { ...stored, [group.id]: !open };
                 setStored(next);
-                window.localStorage.setItem(NAV_OPEN_KEY, JSON.stringify(next));
+                storePreference(NAV_OPEN_KEY, JSON.stringify(next));
               }}
               className="flex w-full items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11px] font-semibold tracking-[0.08em] text-muted-foreground/80 uppercase transition-colors hover:text-foreground"
             >
@@ -495,6 +500,8 @@ function Chrome({ children }: { children: React.ReactNode }) {
           <UserMenu />
         </header>
 
+        <ConfirmEmailBanner />
+
         {(badges["/pendencias"] ?? 0) > 0 && pathname !== "/pendencias" && (
           <Link
             href="/pendencias"
@@ -535,7 +542,7 @@ function Chrome({ children }: { children: React.ReactNode }) {
 
       {/* Celular e tablet em pe: barra inferior ao alcance do polegar */}
       <nav
-        className="fixed inset-x-0 bottom-0 z-30 grid border-t border-border/60 bg-background/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden"
+        className="fm-bottom-nav fixed inset-x-0 bottom-0 z-30 grid border-t border-border/60 bg-background/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden"
         style={{ gridTemplateColumns: `repeat(${bottomItems.length + 1}, minmax(0, 1fr))` }}
       >
         {bottomItems.map(({ href, label, short, labels, icon: Icon }) => {

@@ -1106,3 +1106,86 @@ testBoth("dados de saude do cliente: so quem tem a area liberada (o administrado
   assert.equal(db.canRead(owner, `${H}/gone`), true);
   assert.equal(db.write(owner, { [`${H}/cl1`]: null }), true, "administrador apaga");
 });
+
+/* ---------- Uma clinica so, areas novas das permissoes, donos e socios, conta criada com o Google ---------- */
+
+/** Clinica com quem a criou (owner), dois outros administradores, um profissional e a recepcao; pagina publica ligada e um cliente com conta. */
+function ownersDb(): Db {
+  const team = (role: string) => ({ name: role, email: `${role}@x.com`, role, active: true, commissionPct: 0 });
+  return new Backend(
+    rules,
+    {
+      users: { owner: { name: "Dona", email: "o@x.com", clinicId: "c1" } },
+      invites: { GOOD: { clinicId: "c1", role: "profissional", expiresAt: NOW + 1000 } },
+      publicBooking: { c1: { enabled: true, name: "Clínica", openTime: "08:00", closeTime: "18:00", slotMinutes: 30 } },
+      clinics: {
+        c1: {
+          info: info("owner"),
+          members: { owner: team("admin"), admin2: team("admin"), admin3: team("admin"), pro: team("profissional"), desk: team("recepcao") },
+          clients: { cl1: { name: "Ana", phone: "11", uid: "cli1" } },
+          accounts: { cli1: { name: "ana", email: "a@x.com", provider: "google", createdAt: NOW, clientId: "cl1" } },
+        },
+      },
+    },
+    NOW,
+  );
+}
+const admin2 = { uid: "admin2" };
+const admin3 = { uid: "admin3" };
+
+test("uma clinica so: a primeira instalacao cria a clinica; depois disso ninguem cria outra", () => {
+  const fresh = { "clinics/new/info": info("stranger"), "clinics/new/members/stranger": member("admin"), "users/stranger": { name: "Nova", email: "n@x.com", clinicId: "new" } };
+  assert.equal(new Backend(rules, null, NOW).write(stranger, fresh), true, "banco vazio");
+  const db = ownersDb();
+  assert.equal(db.write(stranger, fresh), false, "ja existe uma clinica");
+  assert.equal(db.write(stranger, { "clinics/new/info": info("stranger") }), false);
+  assert.equal(db.write(owner, { "clinics/c1/info/name": "Novo nome" }), true, "o administrador continua editando a propria clinica");
+  assert.equal(db.write(stranger, { "clinics/c1/members/stranger": { ...member("profissional"), inviteCode: "GOOD" } }), true, "o convite continua valendo");
+});
+
+test("permissoes: areas novas (agenda, extrato, telas de atendimento, excluir clientes) e a marca antiga", () => {
+  const db = ownersDb();
+  assert.equal(db.write(owner, { "clinics/c1/permissions": { recepcao: { chat: true, solicitacoes: true, agenda: false, extrato: false, excluirClientes: true }, gerente: { gestao: true, atendimento: true } } }), true);
+  assert.equal(db.write(owner, { "clinics/c1/permissions": { recepcao: { inventada: true } } }), false, "area que nao existe");
+  assert.equal(db.write(owner, { "clinics/c1/permissions": { apoio: { agenda: false } } }), false, "apoio so guarda Compras");
+  assert.equal(db.write(desk, { "clinics/c1/permissions": { recepcao: { clientes: true } } }), false, "so o administrador define");
+});
+
+test("donos e socios: so eles (e quem criou a clinica) marcam a posse e mexem no cadastro uns dos outros", () => {
+  const db = ownersDb();
+  assert.equal(db.write(admin2, { "clinics/c1/members/owner/role": "recepcao" }), false, "admin comum nao rebaixa quem criou a clinica");
+  assert.equal(db.write(admin2, { "clinics/c1/members/owner/active": false }), false);
+  assert.equal(db.write(admin2, { "clinics/c1/members/owner": null }), false);
+  assert.equal(db.write(admin2, { "clinics/c1/members/pro/role": "recepcao" }), true, "quem nao e dono segue com o administrador");
+  assert.equal(db.write(admin2, { "clinics/c1/members/pro/owner": "socio" }), false, "admin comum nao marca socio");
+  assert.equal(db.write(admin2, { "clinics/c1/members/admin2/owner": "dono" }), false, "nem a si mesmo");
+  assert.equal(db.write(owner, { "clinics/c1/members/admin2/owner": "chefe" }), false, "valor invalido");
+  assert.equal(db.write(owner, { "clinics/c1/members/admin2/owner": "socio" }), true);
+  assert.equal(db.write(admin3, { "clinics/c1/members/admin2/owner": null }), false, "admin comum nao desmarca o socio");
+  assert.equal(db.write(admin3, { "clinics/c1/members/admin2/active": false }), false);
+  assert.equal(db.write(admin2, { "clinics/c1/members/pro/owner": "dono" }), true, "o socio marca outro dono");
+  // Marcar ja muda o acesso para Administrador, na mesma gravacao (e a pessoa continua na agenda).
+  assert.equal(db.write(owner, { "clinics/c1/members/desk/owner": "socio", "clinics/c1/members/desk/role": "admin", "clinics/c1/members/desk/attends": false }), true);
+  assert.equal(db.write(admin3, { "clinics/c1/members/desk/owner": "socio", "clinics/c1/members/desk/role": "recepcao" }), false, "admin comum nao rebaixa o socio recem-marcado");
+  assert.equal(db.write(pro, { "clinics/c1/members/admin3/owner": "socio" }), false, "dono sem acesso de administrador nao marca ninguem");
+  assert.equal(db.write(pro, { "clinics/c1/members/pro/phone": "(11) 91234-5678" }), true, "o proprio perfil continua livre");
+  // Quem criou a clinica pode dizer que nao e dono; continua podendo definir os donos enquanto for administrador.
+  assert.equal(db.write(owner, { "clinics/c1/members/owner/owner": "nao" }), true);
+  assert.equal(db.write(owner, { "clinics/c1/members/admin3/owner": "dono" }), true);
+  assert.equal(db.write(admin3, { "clinics/c1/members/owner/active": false }), true, "e passa a poder ser desativado");
+});
+
+test("conta criada com o Google nasce sem celular; o cliente conclui depois e a equipe liga a ficha", () => {
+  const db = ownersDb();
+  const novo = { uid: "novo" };
+  assert.equal(
+    db.write(novo, { "users/novo": { name: "Novo", email: "n@x.com", clinicId: "c1" }, "clinics/c1/accounts/novo": { name: "Novo", email: "n@x.com", provider: "google", consentVersion: "2026-12", createdAt: NOW } }),
+    true,
+  );
+  assert.equal(db.write(novo, { "clinics/c1/accounts/novo/phone": "(11) 91234-5678", "clinics/c1/accounts/novo/birthDate": "1990-05-20", "clinics/c1/accounts/novo/profileUpdatedAt": NOW }), true);
+  assert.equal(db.write(novo, { "clinics/c1/accounts/novo/clientId": "cl1" }), false, "o cliente nao se liga a uma ficha");
+  assert.equal(db.write(desk, { "clinics/c1/clients/conta-novo": { name: "Novo", phone: "(11) 91234-5678", uid: "novo", createdAt: NOW }, "clinics/c1/accounts/novo/clientId": "conta-novo" }), true);
+  // O administrador tira o acesso de um cliente ao site; a pessoa pode apagar o proprio perfil e se cadastrar de novo.
+  assert.equal(db.write(owner, { "clinics/c1/accounts/cli1": null, "clinics/c1/portal/cli1": null, "clinics/c1/chats/cli1": null, "clinics/c1/chatMessages/cli1": null, "clinics/c1/accountPhotos/cli1": null, "clinics/c1/clients/cl1/uid": null }), true);
+  assert.equal(db.write({ uid: "cli1" }, { "users/cli1": null }), true);
+});

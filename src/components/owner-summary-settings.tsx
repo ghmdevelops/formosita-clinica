@@ -89,7 +89,7 @@ export function OwnerSummarySettings() {
             </div>
             <Switch checked={enabled} onCheckedChange={setEnabled} aria-label="Enviar o resumo mensal por e-mail" />
           </div>
-          <Field label="Receber em" hint="Um ou mais e-mails, separados por vírgula. Vazio = o e-mail da sua conta.">
+          <Field label="Receber em" hint="Um ou mais e-mails, separados por vírgula. Vazio = o e-mail dos donos e sócios marcados em Equipe.">
             {(id) => <Input id={id} type="text" inputMode="email" autoComplete="off" placeholder="dono@suaclinica.com.br" value={emails} onChange={(event) => setEmails(event.target.value)} />}
           </Field>
           <Field label="WhatsApp do dono (opcional)" hint="O botão “Enviar por WhatsApp” já abre a conversa com este número.">

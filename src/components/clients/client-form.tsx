@@ -1,14 +1,15 @@
 "use client";
 
-import { Trash2, TriangleAlert } from "lucide-react";
+import { TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { StatusBadge } from "@/components/agenda/appointment-details";
 import { AddressFields, type AddressValues } from "@/components/address-fields";
 import { useSession } from "@/components/auth-provider";
 import { ClientHealthFields } from "@/components/clients/client-health-fields";
-import { ConfirmDialog, Field, LoadingBlock, PhoneInput, SubmitButton } from "@/components/shared";
+import { Field, LoadingBlock, PhoneInput, SubmitButton } from "@/components/shared";
 import { ClientTerms } from "@/components/consent/client-terms";
+import { DeleteClientDialog } from "@/components/clients/delete-client-dialog";
 import { DuplicateWarning, useDuplicateMatches } from "@/components/clients/duplicate-warning";
 import { PortalSummary } from "@/components/clients/portal-summary";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -21,7 +22,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { useClientHealth } from "@/hooks/use-client-health";
 import { useList } from "@/hooks/use-realtime";
-import { logFichaAccess, removeItem, saveClientHealth, saveItem, patchItem } from "@/lib/actions";
+import { logFichaAccess, saveClientHealth, saveItem, patchItem } from "@/lib/actions";
 import { buildClient, clientFormFrom, clientProblem, CONTACT_PREF_LABEL, GENDER_LABEL, healthFrom, isMinor, type ClientFormValues, type HealthValues } from "@/lib/client-record";
 import { cpfDigits, formatCpf, isValidCpf } from "@/lib/consent";
 import { errorMessage } from "@/lib/firebase";
@@ -127,15 +128,6 @@ export function ClientForm({
       toast.error(errorMessage(error));
       setPending(false);
     }
-  }
-
-  async function remove() {
-    if (!client) return;
-    await removeItem(`${base}/clients/${client.id}`, client.name).then(
-      () => toast.success("Cliente excluído."),
-      (error) => toast.error(errorMessage(error)),
-    );
-    onDone();
   }
 
   return (
@@ -264,20 +256,7 @@ export function ClientForm({
       {client && <ClientHistory clientId={client.id} />}
       {client && <ClientTerms client={client} />}
       <DialogFooter>
-        {client && isAdmin && (
-          <ConfirmDialog
-            trigger={
-              <Button type="button" variant="destructive" className="sm:mr-auto">
-                <Trash2 /> Excluir
-              </Button>
-            }
-            title={`Excluir ${client.name}?`}
-            description="O cadastro será removido. Os agendamentos antigos continuam no histórico da agenda."
-            confirmLabel="Excluir cliente"
-            destructive
-            onConfirm={remove}
-          />
-        )}
+        {client && (isAdmin || session.can("excluirClientes")) && <DeleteClientDialog client={client} onDeleted={onDone} />}
         <Button type="button" variant="outline" onClick={onDone}>
           Cancelar
         </Button>

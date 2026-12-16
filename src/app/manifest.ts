@@ -1,5 +1,5 @@
 import type { MetadataRoute } from "next";
-import { BRAND } from "@/lib/brand";
+import { BRAND, SITE_URL } from "@/lib/brand";
 
 export default function manifest(): MetadataRoute.Manifest {
   const icon = [{ src: "/icons/icon-192.png", sizes: "192x192", type: "image/png" }];
@@ -19,6 +19,9 @@ export default function manifest(): MetadataRoute.Manifest {
     theme_color: "#265c40",
     categories: ["health", "lifestyle", "business"],
     prefer_related_applications: false,
+    // O proprio app instalado: com isto o site consegue perguntar ao Chrome do Android se o aplicativo ja esta instalado neste aparelho
+    // (navigator.getInstalledRelatedApps) e nao convida a instalar quem ja instalou. Ver lib/pwa-install.ts.
+    related_applications: [{ platform: "webapp", url: `${SITE_URL}/manifest.webmanifest` }],
     // Tocar numa notificacao ou num atalho reaproveita a janela que ja esta aberta, em vez de abrir outra.
     launch_handler: { client_mode: ["navigate-existing", "auto"] },
     icons: [

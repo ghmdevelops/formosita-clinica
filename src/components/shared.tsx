@@ -272,6 +272,19 @@ export function GoogleButton({ pending, onClick, label = "Continuar com Google" 
   );
 }
 
+/** Acompanha o botao do Google: no primeiro acesso a conta de cliente ja e criada, entao o aceite da Politica de Privacidade fica aqui. */
+export function GoogleConsent() {
+  return (
+    <p className="text-center text-xs text-muted-foreground">
+      Ao continuar com o Google, você concorda com a{" "}
+      <Link href="/privacidade" target="_blank" className="underline underline-offset-4 hover:text-foreground">
+        Política de Privacidade
+      </Link>
+      .
+    </p>
+  );
+}
+
 export function OrDivider() {
   return (
     <div className="flex items-center gap-3 text-xs text-muted-foreground">

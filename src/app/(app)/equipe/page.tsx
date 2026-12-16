@@ -1,6 +1,6 @@
 "use client";
 
-import { Copy, Link2, Pencil, Send, Trash2, UserPlus } from "lucide-react";
+import { Copy, Crown, Link2, Pencil, Send, Trash2, UserPlus } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { useSession } from "@/components/auth-provider";
@@ -19,9 +19,10 @@ import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useMembers } from "@/hooks/use-clinic";
 import { useList } from "@/hooks/use-realtime";
-import { addMember, createInvite, logAudit, mergeMember, patchItem, revokeInvite } from "@/lib/actions";
+import { addMember, createInvite, logAudit, mergeMember, patchItem, revokeInvite, setOwnership } from "@/lib/actions";
 import { errorMessage } from "@/lib/firebase";
 import { formatDate, formatDateTime, formatMoney, formatPhone, todayISO } from "@/lib/format";
+import { managesOwners, OWNERSHIP_LABEL, ownershipOf, ownersOf, type Ownership } from "@/lib/owners";
 import { findSalaryBill } from "@/lib/payroll";
 import { hasManagement } from "@/lib/permissions";
 import { inviteMessage, inviteUrl, isValidPhone } from "@/lib/sms";
@@ -43,6 +44,7 @@ import {
 
 const ROLES = Object.keys(ROLE_LABEL) as Role[];
 const TITLES_LIST_ID = "cargos-sugeridos";
+const NOT_OWNER = "__nao__";
 
 /** Admin mantem o que ja estava; os demais acessos tem um padrao (so profissional aparece na agenda). */
 function attendsAfter(member: Pick<Member, "role" | "attends">, role: Role): boolean {
@@ -219,6 +221,20 @@ function TeamContent() {
     setBusyMember(null);
   }
 
+  // Donos e socios: so eles (e quem criou a clinica) definem outros donos e mexem no acesso uns dos outros.
+  const ownerManager = managesOwners(members.find((member) => member.id === uid), uid, clinic);
+  const owners = ownersOf(members, clinic);
+
+  async function changeOwner(member: WithId<Member>, choice: Ownership | null) {
+    try {
+      const { promoted } = await setOwnership(session, member, choice, members);
+      if (!choice) toast.success(`${member.name} não está mais marcado(a) como dono ou sócio.`, { description: "O acesso continua o mesmo. Mude na coluna “Acesso”, se precisar." });
+      else toast.success(`${member.name} agora é ${OWNERSHIP_LABEL[choice].toLowerCase()} da clínica.`, promoted ? { description: "Dono e sócio mexem em tudo: o acesso mudou para Administrador.", duration: 9000 } : undefined);
+    } catch (error) {
+      toast.error(errorMessage(error));
+    }
+  }
+
   /** A pessoa criou o login pelo convite: une com o cadastro sem login (agenda, comissao e cargo passam para o login). */
   async function merge(from: WithId<Member>, to: WithId<Member>) {
     setBusyMember(to.id);
@@ -373,6 +389,26 @@ function TeamContent() {
 
       <AccountsPanel />
 
+      {!loading && (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border bg-card px-4 py-3 text-sm">
+          <Crown className="size-4 shrink-0 text-primary" />
+          <span className="font-medium">Donos e sócios:</span>
+          {owners.length === 0 ? (
+            <span className="text-muted-foreground">ninguém marcado</span>
+          ) : (
+            owners.map((owner) => (
+              <Badge key={owner.id} variant="secondary">
+                {owner.name} · {OWNERSHIP_LABEL[owner.ownership]}
+              </Badge>
+            ))
+          )}
+          <Hint>
+            Pode haver mais de um dono ou sócio. {ownerManager ? "Defina na coluna “Acesso” de cada pessoa." : "Só um dono ou sócio define quem são."} Quem é marcado passa a ter o acesso Administrador, recebe o resumo mensal do
+            dono, e só outro dono ou sócio muda o acesso dele, desativa ou exclui.
+          </Hint>
+        </div>
+      )}
+
       {loading ? (
         <LoadingBlock />
       ) : (
@@ -396,8 +432,9 @@ function TeamContent() {
             </TableHeader>
             <TableBody>
               {members.map((member) => {
-                // O dono da clinica e o proprio usuario nao podem ser rebaixados nem desativados por aqui.
-                const locked = member.id === uid || member.id === clinic.ownerId;
+                // O proprio usuario nao se rebaixa nem se desativa; dono e socio so sao alterados por outro dono ou socio.
+                const ownership = ownershipOf(member, member.id, clinic);
+                const locked = member.id === uid || (ownership !== null && !ownerManager);
                 const onAgenda = attends(member);
                 // Entrou pelo convite de acesso de um cadastro sem login que ainda existe: oferece unir os dois.
                 const replaced = member.replaces ? members.find((item) => item.id === member.replaces && item.noLogin) : undefined;
@@ -408,7 +445,7 @@ function TeamContent() {
                         <UserAvatar uid={member.id} name={member.name} avatar={member.avatar} className="mt-0.5 size-9" />
                         <div className="min-w-0">
                       <span className="font-medium">{member.name}</span>
-                      {member.id === clinic.ownerId && <Badge className="ml-2">Dono</Badge>}
+                      {ownership && <Badge className="ml-2">{OWNERSHIP_LABEL[ownership]}</Badge>}
                       {member.noLogin && (
                         <Badge variant="secondary" className="ml-2" title="Cadastrado sem acesso ao sistema">
                           Sem login
@@ -468,6 +505,18 @@ function TeamContent() {
                           ))}
                         </SelectContent>
                       </Select>
+                      {ownerManager && (
+                        <Select value={ownership ?? NOT_OWNER} onValueChange={(value) => void changeOwner(member, value === NOT_OWNER ? null : (value as Ownership))}>
+                          <SelectTrigger className="mt-1.5 w-36" aria-label={`${member.name} é dono ou sócio da clínica?`}>
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value={NOT_OWNER}>Não é dono</SelectItem>
+                            <SelectItem value="dono">{OWNERSHIP_LABEL.dono}</SelectItem>
+                            <SelectItem value="socio">{OWNERSHIP_LABEL.socio}</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      )}
                     </TableCell>
                     <TableCell>
                       <Switch
@@ -542,7 +591,7 @@ function TeamContent() {
           key={`${sheet.member.id}-${sheet.tab}`}
           member={members.find((item) => item.id === sheet.member.id) ?? sheet.member}
           bills={bills}
-          locked={sheet.member.id === uid || sheet.member.id === clinic.ownerId}
+          locked={sheet.member.id === uid || (ownershipOf(members.find((item) => item.id === sheet.member.id) ?? sheet.member, sheet.member.id, clinic) !== null && !ownerManager)}
           tab={sheet.tab}
           onClose={() => setSheet(null)}
         />

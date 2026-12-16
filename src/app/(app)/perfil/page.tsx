@@ -2,12 +2,14 @@
 
 import { sendPasswordResetEmail } from "firebase/auth";
 import { Camera, KeyRound, Mail, MapPin, Pencil, ShieldAlert } from "lucide-react";
+import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
 import { useAuth, useSession } from "@/components/auth-provider";
 import { MyDevices } from "@/components/access/my-devices";
 import { TwoFactorCard } from "@/components/mfa/two-factor-card";
 import { AvatarEditor } from "@/components/avatar-editor";
+import { CookiePreferencesButton } from "@/components/cookie-consent";
 import { Hint } from "@/components/hint";
 import { ProfileActivity } from "@/components/profile/activity";
 import { Field, PageHeader, PhoneInput, SubmitButton } from "@/components/shared";
@@ -279,6 +281,13 @@ export default function ProfilePage() {
           <TwoFactorCard />
         </TabsContent>
       </Tabs>
+
+      <p className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+        <Link href="/privacidade" className="underline-offset-4 hover:underline">
+          Política de Privacidade (LGPD)
+        </Link>
+        <CookiePreferencesButton />
+      </p>
 
       <AvatarEditor
         open={editingAvatar}

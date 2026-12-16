@@ -52,7 +52,7 @@ export function BookingPreview() {
 /** Barra fixa de agendar no celular (so aparece em telas pequenas): o botao principal e o WhatsApp sempre a um toque. */
 export function MobileCta() {
   return (
-    <div className="fixed inset-x-3 bottom-3 z-40 flex gap-2 rounded-2xl border bg-background/90 p-2 shadow-xl backdrop-blur-md md:hidden" style={{ paddingBottom: "calc(0.5rem + env(safe-area-inset-bottom))" }}>
+    <div className="fm-mobile-cta fixed inset-x-3 bottom-3 z-40 flex gap-2 rounded-2xl border bg-background/90 p-2 shadow-xl backdrop-blur-md md:hidden" style={{ paddingBottom: "calc(0.5rem + env(safe-area-inset-bottom))" }}>
       <Button className="h-11 flex-1 rounded-xl text-base" asChild>
         <Link href="/agendar">
           <CalendarCheck /> Agendar consulta

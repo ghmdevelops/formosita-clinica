@@ -40,3 +40,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# versao da publicacao, gerada a cada build (scripts/stamp-build.mjs)
+/public/version.json

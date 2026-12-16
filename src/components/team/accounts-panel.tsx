@@ -1,11 +1,11 @@
 "use client";
 
-import { BadgeCheck, ChevronRight, Link2, UserPlus } from "lucide-react";
+import { BadgeCheck, ChevronRight, Link2, Trash2, UserPlus } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { useSession } from "@/components/auth-provider";
 import { Hint } from "@/components/hint";
-import { Field, LoadingBlock, SubmitButton } from "@/components/shared";
+import { ConfirmDialog, Field, LoadingBlock, SubmitButton } from "@/components/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -14,7 +14,8 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useClients, useMembers } from "@/hooks/use-clinic";
 import { useList } from "@/hooks/use-realtime";
-import { createClient, linkAccountToClient, releaseAccount } from "@/lib/actions";
+import { accountRecordRemoved, createClient, linkAccountToClient, releaseAccount, removeClientAccess } from "@/lib/actions";
+import { eraseLogin } from "@/lib/client-access";
 import { errorMessage } from "@/lib/firebase";
 import { formatDateTime, formatPhone } from "@/lib/format";
 import { samePhone } from "@/lib/sms";
@@ -181,7 +182,8 @@ function LinkDialog({ account, onClose }: { account: WithId<Account> | null; onC
  * libera para a equipe quem deve entrar no sistema e vincula cada cliente a sua ficha.
  */
 export function AccountsPanel() {
-  const { base } = useSession();
+  const session = useSession();
+  const { base } = session;
   const { data, loading } = useList<Account>(`${base}/accounts`);
   const { members } = useMembers();
   const { clients } = useClients();
@@ -191,21 +193,33 @@ export function AccountsPanel() {
   const staffIds = new Set(members.map((member) => member.id));
   const rows = data.filter((account) => !staffIds.has(account.id)).sort((a, b) => b.createdAt - a.createdAt);
 
-  // Clientes com conta ja aparecem em Clientes (com o selo "Portal"). Aqui fica so a acao rara de transformar
-  // uma dessas contas em acesso da equipe; por isso a lista vem fechada.
+  /** Tira o acesso da pessoa ao site (conta, painel, conversa) e, pelo servidor, o login. A ficha e os atendimentos continuam. */
+  async function removeAccount(account: WithId<Account>) {
+    try {
+      await removeClientAccess(session, account.id, account.name);
+      const login = await eraseLogin(session.clinicId, account.id);
+      if (login.ok) toast.success(`Conta de ${account.name.split(" ")[0]} excluída, incluindo o login.`);
+      else toast.warning(`Conta excluída. ${login.message}`, { duration: 14000 });
+    } catch (error) {
+      toast.error(errorMessage(error));
+    }
+  }
+
+  // Clientes com conta ja aparecem em Clientes (com o selo "Portal"). Aqui ficam so as acoes raras (dar acesso da equipe,
+  // vincular a uma ficha ou excluir uma conta); por isso a lista vem fechada.
   return (
     <Card>
       <details className="group">
         <summary className="flex cursor-pointer list-none items-center gap-2 px-4 text-sm font-medium marker:hidden">
           <ChevronRight className="size-4 shrink-0 transition-transform group-open:rotate-90" />
-          Dar acesso da equipe a quem já tem conta de cliente
+          Contas criadas pelo site (clientes)
           {rows.length > 0 && <Badge variant="secondary">{rows.length}</Badge>}
         </summary>
         <CardHeader className="pt-3">
           <CardTitle className="sr-only">Contas de clientes</CardTitle>
           <CardDescription>
-            Quem cria conta pelo site entra direto em <strong>Clientes</strong>.
-            <Hint>Essas pessoas só veem o próprio painel. Use esta lista apenas se uma delas for trabalhar na clínica e precisar entrar no sistema.</Hint>
+            Quem cria conta pelo site entra em <strong>Clientes</strong> assim que informa o celular. Aqui você dá acesso da equipe a uma dessas pessoas, vincula a conta a uma ficha ou exclui uma conta de teste.
+            <Hint>Essas pessoas só veem o próprio painel. Se você excluir a ficha de alguém em Clientes, ela não volta sozinha: a conta aparece aqui como “Ficha excluída”.</Hint>
           </CardDescription>
         </CardHeader>
         <CardContent className="grid gap-2">
@@ -215,7 +229,9 @@ export function AccountsPanel() {
             <p className="py-4 text-center text-sm text-muted-foreground">Nenhuma conta de cliente ainda.</p>
           ) : (
             rows.map((account) => {
-              const record = clients.find((client) => client.id === account.clientId);
+              const record = clients.find((client) => client.id === account.clientId) ?? clients.find((client) => client.uid === account.id);
+              // Sem ficha: a equipe excluiu a que havia, a pessoa ainda nao informou o celular (entrou com o Google) ou a ficha esta para ser criada.
+              const noRecord = accountRecordRemoved(account, clients) ? "Ficha excluída" : account.phone ? "Sem ficha" : "Cadastro incompleto (sem celular)";
               return (
                 <div key={account.id} className="grid gap-2 rounded-lg border px-3 py-2 sm:flex sm:flex-wrap sm:items-center">
                   <div className="min-w-0 text-sm sm:flex-1">
@@ -227,7 +243,7 @@ export function AccountsPanel() {
                           <BadgeCheck /> <span className="truncate">Ficha: {record.name}</span>
                         </Badge>
                       ) : (
-                        <Badge variant="outline">Sem ficha</Badge>
+                        <Badge variant="outline">{noRecord}</Badge>
                       )}
                     </p>
                     <p className="text-xs wrap-break-word text-muted-foreground">
@@ -236,7 +252,7 @@ export function AccountsPanel() {
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    {!account.clientId && (
+                    {!record && (
                       <Button variant="outline" size="sm" onClick={() => setLinking(account)}>
                         <Link2 /> Vincular ficha
                       </Button>
@@ -244,6 +260,20 @@ export function AccountsPanel() {
                     <Button size="sm" onClick={() => setReleasing(account)}>
                       <UserPlus /> Liberar para a equipe
                     </Button>
+                    {session.canRelease && (
+                      <ConfirmDialog
+                        trigger={
+                          <Button variant="ghost" size="sm" aria-label={`Excluir a conta de ${account.name}`}>
+                            <Trash2 className="text-destructive" />
+                          </Button>
+                        }
+                        title={`Excluir a conta de ${account.name}?`}
+                        description={`Apaga o acesso desta pessoa ao site: a conta, o painel, a conversa e o login. ${record ? "A ficha em Clientes e os atendimentos continuam." : "Ela não tem ficha em Clientes."} Use para contas de teste, repetidas ou criadas por engano. Não dá para desfazer.`}
+                        confirmLabel="Excluir conta"
+                        destructive
+                        onConfirm={() => void removeAccount(account)}
+                      />
+                    )}
                   </div>
                 </div>
               );

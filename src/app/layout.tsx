@@ -4,7 +4,9 @@ import { ThemeProvider } from "next-themes";
 import { AuthProvider } from "@/components/auth-provider";
 import { BootSplash } from "@/components/boot-splash";
 import { BootSplashGate } from "@/components/boot-splash-gate";
+import { CookieBanner } from "@/components/cookie-consent";
 import { ErrorReporter } from "@/components/error-reporter";
+import { InstallPrompt } from "@/components/install-prompt";
 import { PwaRegister } from "@/components/pwa-register";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -105,12 +107,16 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
           {/* Abertura do app instalado: no HTML, logo depois do script do tema (para ja nascer claro ou escuro). */}
           <BootSplash />
+          {/* Aviso de cookies (LGPD): antes do conteudo, para quem navega pelo teclado ou por leitor de tela encontrar primeiro. */}
+          <CookieBanner />
           <TooltipProvider>
             <AuthProvider>
               <BootSplashGate />
               {children}
             </AuthProvider>
           </TooltipProvider>
+          {/* Convite para instalar o aplicativo: so no celular, para quem ainda nao instalou. */}
+          <InstallPrompt />
           <Toaster position="top-center" richColors />
         </ThemeProvider>
         <PwaRegister />

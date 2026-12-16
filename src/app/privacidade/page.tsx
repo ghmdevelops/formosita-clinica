@@ -1,5 +1,7 @@
+import { CookiePreferencesButton } from "@/components/cookie-consent";
 import { SiteFooter, SiteHeader } from "@/components/site-chrome";
 import { BRAND, CLINIC, CLINIC_ADDRESS, POLICY_VERSION, whatsappUrl } from "@/lib/brand";
+import { CONSENT_MONTHS, COOKIE_GROUPS } from "@/lib/cookie-consent";
 import { pageMetadata } from "@/lib/seo";
 
 export const metadata = pageMetadata({
@@ -8,7 +10,7 @@ export const metadata = pageMetadata({
   path: "/privacidade",
 });
 
-const SECTIONS: { title: string; body?: string[]; items?: string[] }[] = [
+const SECTIONS: { id?: string; title: string; body?: string[]; items?: string[] }[] = [
   {
     title: "1. Quem somos (controlador dos dados)",
     body: [
@@ -30,6 +32,7 @@ const SECTIONS: { title: string; body?: string[]; items?: string[] }[] = [
     title: "3. Para que usamos os seus dados",
     items: [
       "Agendar, confirmar, remarcar e realizar os seus atendimentos.",
+      "Criar e proteger a sua conta: confirmar que o e-mail informado é seu (enviamos um link de confirmação) e manter o seu acesso seguro.",
       "Entrar em contato por telefone, WhatsApp, SMS ou e-mail sobre os seus agendamentos, lembretes, pagamentos e avisos da clínica.",
       "Registrar pagamentos e emitir comprovantes (o recibo, em foto, fica guardado para conferência financeira).",
       "Cuidar da sua saúde e segurança durante os procedimentos (por isso pedimos alergias e restrições).",
@@ -96,9 +99,14 @@ const SECTIONS: { title: string; body?: string[]; items?: string[] }[] = [
     ],
   },
   {
+    id: "cookies",
     title: "11. Cookies e armazenamento no aparelho",
     body: [
-      "Usamos apenas armazenamento essencial no seu aparelho (para manter você conectado, lembrar o e-mail se você pedir e guardar preferências como o tema). Não usamos cookies de publicidade nem rastreamento de terceiros.",
+      "Cookies são pequenos arquivos que o site guarda no seu aparelho. Usamos também recursos parecidos do navegador (armazenamento local e o cache do aplicativo). Seguimos a LGPD e o Guia Orientativo de Cookies da ANPD.",
+      "Necessários: fazem o site funcionar (login, segurança, agendamento e o registro da sua escolha sobre cookies). Não dependem de consentimento: a base legal é a prestação do serviço que você pediu e o legítimo interesse em manter o site seguro e funcionando.",
+      "Preferências (opcionais): lembram escolhas suas neste aparelho. Vêm desligados e só são usados se você aceitar. A base legal é o seu consentimento, que você pode dar, recusar ou retirar a qualquer momento, com a mesma facilidade, em “Preferências de cookies”. O site funciona igual sem eles.",
+      "Não usamos cookies de publicidade, de estatística nem de terceiros para rastrear você, e não vendemos dados de navegação. Se você escolher “Continuar com Google”, a janela de login é do próprio Google, que usa os cookies dele conforme a política de privacidade do Google.",
+      `A sua escolha vale por ${CONSENT_MONTHS} meses neste aparelho; depois perguntamos de novo. Você também pode apagar ou bloquear cookies nas configurações do navegador, mas, sem os necessários, o login e o agendamento podem não funcionar.`,
     ],
   },
   {
@@ -110,6 +118,33 @@ const SECTIONS: { title: string; body?: string[]; items?: string[] }[] = [
     body: [`Podemos atualizar esta política. A versão em vigor é a ${POLICY_VERSION}. Quando houver mudança relevante, avisaremos pelo site ou pelo seu painel.`],
   },
 ];
+
+/** O que o site guarda no aparelho, item por item (a mesma lista da janela "Preferências de cookies"), e o botao para mudar a escolha. */
+function CookieDetails() {
+  return (
+    <div className="mt-2 grid gap-4">
+      {COOKIE_GROUPS.map((group) => (
+        <div key={group.id} className="overflow-hidden rounded-xl border">
+          <p className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/50 px-3 py-2 text-sm font-medium">
+            {group.title}
+            <span className="text-xs font-normal text-muted-foreground">{group.id === "necessary" ? "Sempre ativos" : "Opcionais: só com a sua permissão"}</span>
+          </p>
+          <ul className="divide-y text-sm">
+            {group.items.map((item) => (
+              <li key={item.name} className="grid gap-0.5 px-3 py-2.5 sm:grid-cols-[minmax(0,13rem)_1fr] sm:gap-4">
+                <span className="font-mono text-xs break-all">{item.name}</span>
+                <span className="text-muted-foreground">
+                  {item.purpose} <span className="whitespace-nowrap">Duração: {item.duration.toLowerCase()}.</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+      <CookiePreferencesButton className="w-fit rounded-full border px-4 py-2 text-sm font-medium hover:bg-foreground/5 hover:no-underline">Abrir preferências de cookies</CookiePreferencesButton>
+    </div>
+  );
+}
 
 export default function PrivacyPage() {
   return (
@@ -127,7 +162,7 @@ export default function PrivacyPage() {
 
         <div className="mt-8 grid gap-8">
           {SECTIONS.map((section) => (
-            <section key={section.title} className="grid gap-2">
+            <section key={section.title} id={section.id} className="grid scroll-mt-24 gap-2">
               <h2 className="font-heading text-xl font-semibold">{section.title}</h2>
               {section.body?.map((paragraph) => (
                 <p key={paragraph} className="text-sm leading-relaxed text-muted-foreground">
@@ -141,6 +176,7 @@ export default function PrivacyPage() {
                   ))}
                 </ul>
               )}
+              {section.id === "cookies" && <CookieDetails />}
             </section>
           ))}
         </div>

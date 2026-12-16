@@ -1,11 +1,12 @@
 "use client";
 
 import { onAuthStateChanged, type User } from "firebase/auth";
-import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useValue } from "@/hooks/use-realtime";
 import { setAuditActor } from "@/lib/actions";
 import { firebase } from "@/lib/firebase";
 import type { AreaKey, Permissions } from "@/lib/permissions";
+import { signupPending, subscribeSignup } from "@/lib/signup-state";
 import type { Clinic, Member, Role, UserProfile } from "@/lib/types";
 
 interface AuthState {
@@ -23,6 +24,8 @@ const AuthContext = createContext<AuthState | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null | undefined>(undefined);
+  // Cadastro no meio do caminho (login criado, perfil ainda sendo gravado): continua "carregando" ate terminar.
+  const signingUp = useSyncExternalStore(subscribeSignup, signupPending, () => false);
 
   useEffect(() => onAuthStateChanged(firebase().auth, setUser), []);
 
@@ -42,9 +45,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       clinic: clinic.data,
       member: member.data,
       permissions: permissions.data,
-      loading: user === undefined || profile.loading || member.loading || clinic.loading || permissions.loading,
+      loading: user === undefined || signingUp || profile.loading || member.loading || clinic.loading || permissions.loading,
     }),
-    [user, profile.data, profile.loading, clinic.data, clinic.loading, member.data, member.loading, permissions.data, permissions.loading],
+    [user, signingUp, profile.data, profile.loading, clinic.data, clinic.loading, member.data, member.loading, permissions.data, permissions.loading],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

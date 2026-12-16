@@ -5,7 +5,8 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { useAuth } from "@/components/auth-provider";
-import { AuthHeader, Field, GoogleButton, LoadingBlock, OrDivider, PasswordInput, PhoneInput, SubmitButton } from "@/components/shared";
+import { AuthHeader, Field, GoogleButton, GoogleConsent, LoadingBlock, OrDivider, PasswordInput, PhoneInput, SubmitButton } from "@/components/shared";
+import { EmailSuggestion, PasswordStrength } from "@/components/signup-hints";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -14,10 +15,13 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { continueWithGoogle, registerClient } from "@/lib/actions";
 import { POLICY_VERSION } from "@/lib/brand";
+import { needsEmailConfirmation, sendConfirmationEmail } from "@/lib/email-confirmation";
 import { todayISO } from "@/lib/format";
 import { SOURCE_OPTIONS } from "@/lib/types";
 import { useClinic } from "@/lib/clinic-context";
 import { errorMessage, firebase } from "@/lib/firebase";
+import { PASSWORD_MIN } from "@/lib/signup-checks";
+import { beginSignup } from "@/lib/signup-state";
 import { isValidPhone } from "@/lib/sms";
 
 function ClientSignupForm() {
@@ -48,8 +52,10 @@ function ClientSignupForm() {
     setError("");
     setGooglePending(true);
     try {
-      // No primeiro acesso o cadastro continua em "Concluir cadastro" (celular, nascimento e aceite da politica).
-      await continueWithGoogle();
+      // No primeiro acesso a conta ja e criada com o que o Google informa; celular e nascimento ficam para o aviso do painel.
+      const result = await continueWithGoogle(clinicId ? { clinicId, consentVersion: POLICY_VERSION } : undefined);
+      // Nao deu para criar sozinho (a clinica nao aceita cadastro pela internet, por exemplo): o formulario abaixo conclui.
+      if (result === "precisa-cadastro") setGooglePending(false);
     } catch (cause) {
       setError(friendly(cause));
       setGooglePending(false);
@@ -67,6 +73,8 @@ function ClientSignupForm() {
     if (!form.birthDate) return setError("Informe a data de nascimento.");
     if (!consent) return setError("Para criar a conta, aceite a Política de Privacidade.");
     setPending(true);
+    // Entre criar o login e gravar o cadastro, as telas esperam (senao o formulario piscaria como "Concluir cadastro").
+    const finish = beginSignup();
     try {
       const account = user ?? (await createUserWithEmailAndPassword(firebase().auth, form.email.trim(), form.password)).user;
       const google = account.providerData.some((item) => item.providerId === "google.com");
@@ -83,10 +91,14 @@ function ClientSignupForm() {
           source: form.source || undefined,
         },
       );
+      // E-mail e senha: o link de confirmacao sai na hora. Sem abrir o link a pessoa nao entra no painel (a tela seguinte explica).
+      if (needsEmailConfirmation(account)) await sendConfirmationEmail(account).catch(() => undefined);
       // O redirecionamento acontece em ClientSignupPage, quando o perfil chega em tempo real.
     } catch (cause) {
       setError(friendly(cause));
       setPending(false);
+    } finally {
+      finish();
     }
   }
 
@@ -111,7 +123,10 @@ function ClientSignupForm() {
         )}
         {!completing && clinicId && (
           <>
-            <GoogleButton pending={googlePending} onClick={google} />
+            <div className="grid gap-2">
+              <GoogleButton pending={googlePending} onClick={google} />
+              <GoogleConsent />
+            </div>
             <OrDivider />
           </>
         )}
@@ -143,11 +158,21 @@ function ClientSignupForm() {
           </Field>
           {!completing && (
             <>
-              <Field label="E-mail">
-                {(id) => <Input id={id} type="email" autoComplete="email" required className="h-11" {...bind("email")} />}
+              <Field label="E-mail" hint="Enviamos um link para confirmar este e-mail. Sem confirmar, a conta não abre.">
+                {(id) => (
+                  <>
+                    <Input id={id} type="email" autoComplete="email" required className="h-11" {...bind("email")} />
+                    <EmailSuggestion email={form.email} onAccept={(email) => setForm((prev) => ({ ...prev, email }))} />
+                  </>
+                )}
               </Field>
-              <Field label="Senha" hint="Mínimo de 6 caracteres.">
-                {(id) => <PasswordInput id={id} autoComplete="new-password" minLength={6} required className="h-11" {...bind("password")} />}
+              <Field label="Senha" hint={`Mínimo de ${PASSWORD_MIN} caracteres. Misture letras, números e símbolos.`}>
+                {(id) => (
+                  <>
+                    <PasswordInput id={id} autoComplete="new-password" minLength={PASSWORD_MIN} required className="h-11" {...bind("password")} />
+                    <PasswordStrength password={form.password} />
+                  </>
+                )}
               </Field>
             </>
           )}
@@ -182,9 +207,9 @@ function ClientSignupForm() {
           </p>
         )}
         <p className="text-xs">
-          Você é a clínica ou vai entrar na equipe?{" "}
+          Vai trabalhar na clínica e recebeu um convite?{" "}
           <Link href="/cadastro" className="underline underline-offset-4 hover:text-foreground">
-            Cadastre-se aqui
+            Entrar com o convite
           </Link>
         </p>
       </div>

@@ -1,16 +1,51 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { AREAS, AREA_BY_KEY, canAccess, describePermissionChange, hasManagement, isImplied, normalizePermissions, type Permissions } from "./permissions.ts";
+import { AREAS, AREA_BY_KEY, SERVICE_AREAS, canAccess, describePermissionChange, hasManagement, isImplied, normalizePermissions, storedPermissions, type Permissions } from "./permissions.ts";
 
-test("sem nenhuma liberacao salva, so o administrador tem acesso; o apoio mantem so as Compras", () => {
+test("sem nenhuma liberacao salva, so o administrador tem tudo; os outros ficam com o basico e o apoio mantem so as Compras", () => {
   for (const area of AREAS) {
     assert.equal(canAccess(null, "admin", area.key), true, `admin: ${area.key}`);
-    for (const role of ["gerente", "recepcao", "profissional"] as const) assert.equal(canAccess(undefined, role, area.key), false, `${role}: ${area.key}`);
+    // O basico (Agenda, Extrato) vem ligado; o resto, so se o administrador liberar.
+    for (const role of ["gerente", "recepcao", "profissional"] as const) assert.equal(canAccess(undefined, role, area.key), area.basic === true, `${role}: ${area.key}`);
+    if (area.key !== "compras") assert.equal(canAccess(null, "apoio", area.key), false, `apoio: ${area.key}`);
   }
   assert.equal(canAccess(null, "apoio", "compras"), true, "compras e o basico do apoio");
   assert.equal(canAccess(null, "apoio", "clientes"), false);
   assert.equal(hasManagement(null, "gerente"), false);
   assert.equal(hasManagement(null, "admin"), true);
+});
+
+test("o basico (Agenda, Extrato) vem ligado e o administrador pode desligar por funcao", () => {
+  const permissions: Permissions = { recepcao: { extrato: false }, profissional: { agenda: false, clientes: true } };
+  assert.equal(canAccess(permissions, "recepcao", "extrato"), false);
+  assert.equal(canAccess(permissions, "recepcao", "agenda"), true);
+  assert.equal(canAccess(permissions, "profissional", "agenda"), false);
+  assert.equal(canAccess(permissions, "profissional", "extrato"), true);
+  assert.equal(canAccess(permissions, "gerente", "extrato"), true, "outra funcao nao herda o desligado");
+  assert.equal(canAccess(permissions, "admin", "agenda"), true);
+  // So o que foge do padrao e guardado: `false` no basico desligado; `true` (padrao) nao vai para o banco.
+  assert.deepEqual(normalizePermissions({ recepcao: { extrato: false, agenda: true }, profissional: { agenda: false, clientes: true } }), { recepcao: { extrato: false }, profissional: { agenda: false, clientes: true } });
+  assert.deepEqual(describePermissionChange(null, { recepcao: { extrato: false } }), ["Recepção: − Extrato de ganhos"]);
+  assert.deepEqual(describePermissionChange({ recepcao: { extrato: false } }, {}), ["Recepção: + Extrato de ganhos"]);
+});
+
+test("a marca antiga 'atendimento' continua valendo para as quatro telas, que agora podem ser ligadas uma a uma", () => {
+  const legacy: Permissions = { recepcao: { atendimento: true } };
+  for (const key of SERVICE_AREAS) assert.equal(canAccess(legacy, "recepcao", key), true, key);
+  assert.deepEqual(normalizePermissions(legacy), { recepcao: { chat: true, solicitacoes: true, espera: true, conversas: true } });
+  assert.deepEqual(describePermissionChange(legacy, normalizePermissions(legacy)), [], "abrir a tela nao cria mudanca");
+  // Com as quatro ligadas vai para o banco a marca antiga (as regras publicadas antes da divisao aceitam); com parte delas, as novas.
+  assert.deepEqual(storedPermissions(normalizePermissions(legacy)), legacy);
+  const partial: Permissions = { recepcao: { solicitacoes: true, conversas: true } };
+  assert.deepEqual(storedPermissions(partial), partial);
+  assert.equal(canAccess(partial, "recepcao", "solicitacoes"), true);
+  assert.equal(canAccess(partial, "recepcao", "espera"), false);
+  assert.deepEqual(describePermissionChange(legacy, partial), ["Recepção: − Agendar por chat, − Lista de espera"]);
+});
+
+test("excluir clientes e uma permissao propria, separada de ver os clientes", () => {
+  assert.equal(canAccess({ recepcao: { clientes: true } }, "recepcao", "excluirClientes"), false);
+  assert.equal(canAccess({ recepcao: { clientes: true, excluirClientes: true } }, "recepcao", "excluirClientes"), true);
 });
 
 test("a funcao so acessa o que o administrador liberou, e as areas de gestao pedem a Gestao ligada", () => {

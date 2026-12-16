@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import type { NextConfig } from "next";
 
 /**
@@ -14,9 +15,23 @@ function publicSiteUrl(): string | undefined {
 }
 const siteUrl = publicSiteUrl();
 
+/**
+ * Versao desta publicacao, carimbada por scripts/stamp-build.mjs antes de cada `npm run build` (public/version.json). Fica gravada
+ * dentro do site; as telas abertas comparam com o /version.json que esta no ar e se atualizam sozinhas quando muda. Sem o arquivo
+ * (desenvolvimento), vale "dev" e nada e conferido.
+ */
+function buildId(): string {
+  try {
+    const { build } = JSON.parse(readFileSync("public/version.json", "utf8")) as { build?: unknown };
+    return typeof build === "string" && build ? build : "dev";
+  } catch {
+    return "dev";
+  }
+}
+
 const nextConfig: NextConfig = {
   cacheComponents: true,
-  ...(siteUrl ? { env: { NEXT_PUBLIC_APP_URL: siteUrl } } : {}),
+  env: { NEXT_PUBLIC_BUILD_ID: buildId(), ...(siteUrl ? { NEXT_PUBLIC_APP_URL: siteUrl } : {}) },
   // As imagens de compartilhamento dos procedimentos sao geradas no servidor e leem as fontes daqui.
   outputFileTracingIncludes: { "/servicos/**": ["./src/assets/fonts/*.ttf"] },
   partialPrefetching: true,
@@ -49,6 +64,11 @@ const nextConfig: NextConfig = {
         // Icones e telas de abertura: o navegador reaproveita por 1 semana (e revalida em segundo plano por mais 1 dia).
         source: "/(icons|splash)/(.*)",
         headers: [{ key: "Cache-Control", value: "public, max-age=604800, stale-while-revalidate=86400" }],
+      },
+      {
+        // A versao no ar e sempre lida de novo: e por ela que as telas abertas descobrem que ha publicacao nova.
+        source: "/version.json",
+        headers: [{ key: "Cache-Control", value: "no-cache, no-store, must-revalidate" }],
       },
       {
         // O service worker nunca pode ficar em cache, senao os aparelhos nao recebem atualizacoes.

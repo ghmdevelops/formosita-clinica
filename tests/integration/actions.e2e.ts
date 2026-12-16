@@ -1,6 +1,9 @@
 /**
  * Teste de integracao das operacoes de dominio (src/lib/actions.ts) contra o Firebase REAL do .env.local.
  * Cria uma clinica descartavel com dois usuarios, percorre o fluxo completo e apaga tudo no final.
+ * Com a clinica do sistema ja criada, as regras do banco nao deixam ninguem criar outra pelo site (so a primeira instalacao): a clinica
+ * descartavel e criada com a conta de servico (FIREBASE_SERVICE_ACCOUNT no .env.local, que ignora as regras) e, dali em diante, tudo
+ * roda com os logins de teste, respeitando as regras.
  * Rode com: npm run test:integration
  */
 import assert from "node:assert/strict";
@@ -12,7 +15,8 @@ import type { Session } from "@/components/auth-provider";
 import * as actions from "@/lib/actions";
 import { summarize } from "@/lib/finance";
 import { firebase } from "@/lib/firebase";
-import type { Appointment, Client, Clinic, Member, Procedure, Product, Purchase, Transaction, WithId } from "@/lib/types";
+import { adminDb, adminPatch, googleAccessToken, serviceAccount } from "@/lib/server/google-auth";
+import type { Appointment, Client, Clinic, Member, Procedure, Product, Purchase, Transaction, UserProfile, WithId } from "@/lib/types";
 
 const { auth, db } = firebase();
 const stamp = Date.now();
@@ -27,6 +31,24 @@ const RECEIPT =
 const read = async <T>(path: string) => (await get(ref(db, path))).val() as T;
 const list = async <T>(path: string): Promise<WithId<T>[]> =>
   Object.entries((await read<Record<string, T>>(path)) ?? {}).map(([id, value]) => ({ ...value, id }));
+
+/** Token da conta de servico (acesso de administrador do Firebase, so para criar e apagar a clinica descartavel). */
+async function serviceToken(): Promise<string> {
+  const account = serviceAccount();
+  if (!account) throw new Error("Configure FIREBASE_SERVICE_ACCOUNT no .env.local: o teste cria a clínica descartável com a conta de serviço.");
+  return googleAccessToken(account);
+}
+
+/** Cria a clinica descartavel com `user` como dono e administrador (o mesmo que a primeira instalacao grava). */
+async function seedClinic(token: string, user: { uid: string; email: string }, name: string, clinicName: string): Promise<string> {
+  const clinicId = `e2e-script-${stamp}`;
+  const now = Date.now();
+  const info: Clinic = { name: clinicName, ownerId: user.uid, openTime: "08:00", closeTime: "19:00", slotMinutes: 30, workDays: [1, 2, 3, 4, 5, 6], createdAt: now };
+  const member: Member = { name, email: user.email, role: "admin", attends: true, active: true, commissionPct: 0, joinedAt: now };
+  const profile: UserProfile = { name, email: user.email, clinicId };
+  await adminPatch(token, "", { [`clinics/${clinicId}/info`]: info, [`clinics/${clinicId}/members/${user.uid}`]: member, [`users/${user.uid}`]: profile });
+  return clinicId;
+}
 
 async function sessionFor(user: User): Promise<Session> {
   const { clinicId } = await read<{ clinicId: string }>(`users/${user.uid}`);
@@ -49,13 +71,14 @@ async function sessionFor(user: User): Promise<Session> {
 }
 
 test("fluxo completo: cadastro, agenda, estoque, financeiro, compras, avisos e convites", async (t) => {
+  const token = await serviceToken();
   const admin = (await createUserWithEmailAndPassword(auth, adminEmail, password)).user;
   let staff: User | undefined;
   let clinicId: string | undefined;
   let inviteCode: string | undefined;
 
   try {
-    await actions.registerClinic({ uid: admin.uid, email: adminEmail }, "Admin Script", `Clínica Script ${stamp}`);
+    clinicId = await seedClinic(token, { uid: admin.uid, email: adminEmail }, "Admin Script", `Clínica Script ${stamp}`);
     const session = await sessionFor(admin);
     clinicId = session.clinicId;
     const { base } = session;
@@ -175,8 +198,8 @@ test("fluxo completo: cadastro, agenda, estoque, financeiro, compras, avisos e c
       await assert.rejects(actions.joinClinic({ uid: staff.uid, email: staffEmail }, "X", "ZZZZ-ZZZZ"), /Convite não encontrado/);
     });
   } finally {
-    // Limpeza: remove tudo o que este teste criou, inclusive as contas.
-    if (clinicId) await remove(ref(db, `clinics/${clinicId}`));
+    // Limpeza: remove tudo o que este teste criou, inclusive as contas. A clinica sai com a conta de servico, que a criou.
+    if (clinicId) await adminDb(token, `clinics/${clinicId}`, "DELETE");
     if (inviteCode) await remove(ref(db, `invites/${inviteCode}`));
     await remove(ref(db, `users/${admin.uid}`));
     if (staff) {

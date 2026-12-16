@@ -2,6 +2,7 @@ import { ArrowLeft, CalendarCheck, Clock, History } from "lucide-react";
 import Link from "next/link";
 import { Brand } from "@/components/app-shell";
 import { BrandMark, FlowerWatermark } from "@/components/brand-mark";
+import { CookiePreferencesButton } from "@/components/cookie-consent";
 import { InstallAppButton } from "@/components/install-app-button";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { BRAND } from "@/lib/brand";
@@ -68,9 +69,12 @@ export default function AuthLayout({ children }: LayoutProps<"/">) {
           {children}
           <div className="mt-8 grid justify-items-center gap-2">
             <InstallAppButton variant="ghost" />
-            <Link href="/privacidade" className="text-xs text-muted-foreground underline-offset-4 hover:underline">
-              Política de Privacidade (LGPD)
-            </Link>
+            <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+              <Link href="/privacidade" className="underline-offset-4 hover:underline">
+                Política de Privacidade (LGPD)
+              </Link>
+              <CookiePreferencesButton />
+            </div>
           </div>
         </div>
       </main>

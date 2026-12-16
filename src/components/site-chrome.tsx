@@ -1,8 +1,9 @@
 import { Clock, MapPin, MessageCircle, Phone } from "lucide-react";
 import Link from "next/link";
 import { BrandMark } from "@/components/brand-mark";
+import { CookiePreferencesButton } from "@/components/cookie-consent";
+import { HeaderAccount } from "@/components/site-account";
 import { ThemeToggle } from "@/components/theme-toggle";
-import { Button } from "@/components/ui/button";
 import { BRAND, CLINIC, CLINIC_ADDRESS, MAPS_URL, whatsappUrl } from "@/lib/brand";
 import { cn } from "@/lib/utils";
 
@@ -13,7 +14,7 @@ const NAV = [
   { href: "/#contato", label: "Contato" },
 ];
 
-/** Topo das paginas publicas (inicio e procedimentos): marca, atalhos, aparencia e o botao de agendar. */
+/** Topo das paginas publicas (inicio e procedimentos): marca, atalhos, aparencia e a conta (entrar, criar conta ou "Meu painel"). */
 export function SiteHeader() {
   return (
     <header className="sticky top-0 z-30 border-b border-border/60 bg-background/80 backdrop-blur-md">
@@ -29,14 +30,9 @@ export function SiteHeader() {
             </Link>
           ))}
         </nav>
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1 sm:gap-1.5">
           <ThemeToggle />
-          <Button variant="ghost" className="hidden sm:inline-flex" asChild>
-            <Link href="/login">Entrar</Link>
-          </Button>
-          <Button className="rounded-full px-5" asChild>
-            <Link href="/agendar">Agendar consulta</Link>
-          </Button>
+          <HeaderAccount />
         </div>
       </div>
     </header>
@@ -104,9 +100,12 @@ export function SiteFooter({ sticky = false }: { sticky?: boolean }) {
       <div className="border-t">
         <div className={cn("mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-5 text-xs text-muted-foreground sm:px-6", sticky && "pb-24 md:pb-5")}>
           <p>Os agendamentos enviados pelo site dependem de confirmação da clínica.</p>
-          <Link href="/privacidade" className="underline-offset-4 hover:text-foreground hover:underline">
-            Política de Privacidade (LGPD)
-          </Link>
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+            <Link href="/privacidade" className="underline-offset-4 hover:text-foreground hover:underline">
+              Política de Privacidade (LGPD)
+            </Link>
+            <CookiePreferencesButton className="hover:text-foreground" />
+          </div>
         </div>
       </div>
     </footer>

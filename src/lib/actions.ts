@@ -5,6 +5,7 @@
 import { GoogleAuthProvider, signInWithPopup } from "firebase/auth";
 import { endAt, equalTo, get, increment, limitToLast, orderByChild, orderByKey, push, query, ref, remove, serverTimestamp, set, startAt, update } from "firebase/database";
 import type { Session } from "@/components/auth-provider";
+import { accountNeedsSync, accountRecordRemoved, noPhone, sameEmailRecord } from "./account-sync";
 import { CATALOG_PRODUCTS, CATALOG_PROCEDURES, catalogKey, planCatalogRemoval, type RemovalPlan } from "./catalog";
 import { APPROVAL_LABEL, approvalNeeded } from "./approvals";
 import { amountDue, cardFee, commissionFor, installmentsError, summarize, type Installments } from "./finance";
@@ -13,17 +14,19 @@ import { formatMoney, formatPhone, monthLabel, monthRange, toISODate } from "./f
 import { idleLabel, idleLimitMinutes } from "./idle";
 import { describeSecurityChange, ledgerDigest, maskKey, sha256Hex, type SecuritySettingsValues } from "./security";
 import { findSalaryBill, salaryChange, type SalaryInput } from "./payroll";
-import { describePermissionChange, normalizePermissions, type Permissions } from "./permissions";
+import { managesOwners, ownersOf, ownerValue, type Ownership } from "./owners";
+import { describePermissionChange, NEW_AREAS, normalizePermissions, storedPermissions, type Permissions } from "./permissions";
 import { healthToRecord, type HealthValues } from "./client-record";
 import { formatQty } from "./units";
 import { chargeableValue, QTY_EPSILON, round3, type CountLine } from "./stock-control";
 import { consentDigest, deviceSummary, isValidCpf, cpfDigits } from "./consent";
 import { planReturnContact, type ReturnContactInput, type ReturnPlan } from "./returns";
 import { addMinutes, lockKeys, toMinutes } from "./schedule";
+import { beginSignup } from "./signup-state";
 import { digitsOnly, isValidPhone, samePhone } from "./sms";
 import { waitlistMatches } from "./waitlist";
 import { timeOffConflict, type Resource, type TimeOff } from "./agenda-rules";
-import { defaultAttends, hasFullAccess, PURCHASE_CATEGORIES } from "./types";
+import { attends, defaultAttends, hasFullAccess, PURCHASE_CATEGORIES } from "./types";
 import { billPaymentKey } from "./bills";
 import { bookedMessage, cancelledMessage, confirmedMessage, requestDeclinedMessage, rescheduledMessage } from "./client-messages";
 import type {
@@ -245,7 +248,16 @@ const TRASH_NOUN: Record<string, string> = { clients: "cliente", products: "prod
 export async function restoreFromTrash(session: Session, id: string, item: TrashItem) {
   const target = `${session.base}/${item.collection}/${item.itemId}`;
   if ((await get(ref(db(), target))).exists()) throw new Error("Já existe outro registro com o mesmo código. Não dá para restaurar por cima.");
-  await update(ref(db()), { [target]: item.data, [`${session.base}/trash/${id}`]: null });
+  const updates: Updates = { [target]: item.data, [`${session.base}/trash/${id}`]: null };
+  // Ficha de quem tem conta no site: volta ligada a conta. Se a conta nao existe mais, ou ja esta em outra ficha, a ficha volta sem o vinculo.
+  const uid = item.collection === "clients" && typeof item.data.uid === "string" ? item.data.uid : "";
+  if (uid) {
+    const account = ((await get(ref(db(), `${session.base}/accounts/${uid}`)).catch(() => null))?.val() ?? null) as Account | null;
+    const elsewhere = !!account?.clientId && account.clientId !== item.itemId && (await get(ref(db(), `${session.base}/clients/${account.clientId}`))).exists();
+    if (!account || elsewhere) updates[target] = Object.fromEntries(Object.entries(item.data).filter(([key]) => key !== "uid"));
+    else updates[`${session.base}/accounts/${uid}/clientId`] = item.itemId;
+  }
+  await update(ref(db()), updates);
   logAudit(session, {
     action: `Restaurou ${TRASH_NOUN[item.collection] ?? "registro"} da lixeira`,
     target: item.label ?? item.itemId,
@@ -377,8 +389,8 @@ export interface ClientSignup {
   clinicId: string;
   provider: Account["provider"];
   photoUrl?: string;
-  /** "yyyy-MM-dd" (obrigatorio no cadastro). */
-  birthDate: string;
+  /** "yyyy-MM-dd". Obrigatorio no cadastro com e-mail e senha; quem entra com o Google informa depois, no painel. */
+  birthDate?: string;
   /** Versao da politica de privacidade aceita (LGPD). */
   consentVersion: string;
   /** "Como nos conheceu?" */
@@ -392,8 +404,8 @@ export async function registerClient(user: { uid: string; email: string }, input
     email: user.email,
     ...(input.phone?.trim() ? { phone: input.phone.trim() } : {}),
     provider: input.provider,
-    ...(input.photoUrl ? { photoUrl: input.photoUrl } : {}),
-    birthDate: input.birthDate,
+    ...(input.photoUrl && input.photoUrl.length <= 500 ? { photoUrl: input.photoUrl } : {}),
+    ...(input.birthDate ? { birthDate: input.birthDate } : {}),
     consentVersion: input.consentVersion,
     ...(input.source ? { source: input.source } : {}),
     createdAt: serverTimestamp(),
@@ -405,14 +417,55 @@ export async function registerClient(user: { uid: string; email: string }, input
   });
 }
 
+/** Nome para a conta criada com o Google: o do proprio Google ou, se vier vazio, o comeco do e-mail (as regras pedem de 2 a 100 letras). */
+function googleName(user: { displayName: string | null; email: string | null }): string {
+  const name = (user.displayName ?? "").trim().replace(/\s+/g, " ") || (user.email ?? "").split("@")[0];
+  return name.length >= 2 ? name.slice(0, 100) : "Cliente";
+}
+
 /**
- * Entrar com a conta Google. No primeiro acesso o cadastro NAO e criado sozinho: a pessoa vai para "Concluir cadastro"
- * (/conta) informar celular e data de nascimento (obrigatorios) e aceitar a politica de privacidade.
+ * Entrar com a conta Google. No primeiro acesso a conta de cliente e criada na hora, so com o que o Google informa (nome, e-mail e
+ * foto), e a pessoa ja entra no painel; celular e data de nascimento sao pedidos la dentro, no aviso "Finalize seu cadastro".
+ * `signup` traz a clinica do site e a versao da Politica de Privacidade, que a tela mostra junto do botao. Sem a clinica, ou se ela
+ * nao aceita cadastro pela internet, devolve "precisa-cadastro" e a pessoa segue para "Concluir cadastro" (/conta).
  */
-export async function continueWithGoogle(): Promise<"entrou" | "precisa-cadastro"> {
+export async function continueWithGoogle(signup?: { clinicId: string; consentVersion: string }): Promise<"entrou" | "precisa-cadastro"> {
   const { auth } = firebase();
-  const { user } = await signInWithPopup(auth, new GoogleAuthProvider());
-  return (await get(ref(db(), `users/${user.uid}`))).exists() ? "entrou" : "precisa-cadastro";
+  const finish = beginSignup();
+  try {
+    const { user } = await signInWithPopup(auth, new GoogleAuthProvider());
+    if ((await get(ref(db(), `users/${user.uid}`))).exists()) return "entrou";
+    if (!signup?.clinicId || !user.email) return "precisa-cadastro";
+    try {
+      await registerClient(
+        { uid: user.uid, email: user.email },
+        { name: googleName(user), clinicId: signup.clinicId, provider: "google", photoUrl: user.photoURL ?? undefined, consentVersion: signup.consentVersion },
+      );
+      return "entrou";
+    } catch {
+      return "precisa-cadastro";
+    }
+  } finally {
+    finish();
+  }
+}
+
+/** O cliente termina o cadastro dentro do painel (entrou com o Google sem informar celular e data de nascimento). */
+export async function completeAccount(owner: { base: string; uid: string }, input: { phone: string; birthDate: string }) {
+  const path = `${owner.base}/accounts/${owner.uid}`;
+  await update(ref(db()), {
+    [`${path}/phone`]: input.phone.trim(),
+    [`${path}/birthDate`]: input.birthDate,
+    [`${path}/profileUpdatedAt`]: Date.now(),
+  });
+}
+
+/**
+ * Quem tem login mas ja nao tem conta na clinica (a clinica removeu o acesso, ou a pessoa saiu da equipe) apaga o proprio perfil para
+ * poder se cadastrar de novo como cliente, pelo caminho normal (/conta).
+ */
+export async function forgetMyProfile(uid: string) {
+  await remove(ref(db(), `users/${uid}`));
 }
 
 /** O admin libera uma pessoa cadastrada para a equipe: cria o membro com o cargo e o acesso escolhidos. */
@@ -572,6 +625,31 @@ export async function addMember(session: Session, input: DirectMemberInput): Pro
 }
 
 /**
+ * Marca (ou desmarca, com `null`) uma pessoa da equipe como dona ou socia da clinica. So quem ja e dono ou socio, ou quem criou a
+ * clinica, define isso (as regras do banco conferem), e a clinica nunca fica sem nenhum: o ultimo nao pode ser desmarcado.
+ * Dono e socio mexem em tudo: quem e marcado passa a ter o acesso Administrador (continua na agenda como estava). Ao desmarcar, o
+ * acesso fica como esta. Devolve se o acesso da pessoa mudou para Administrador.
+ */
+export async function setOwnership(session: Session, member: WithId<Member>, choice: Ownership | null, members: WithId<Member>[]): Promise<{ promoted: boolean }> {
+  const me = members.find((item) => item.id === session.uid);
+  if (!session.canRelease || !managesOwners(me, session.uid, session.clinic)) throw new Error("Só um dono ou sócio da clínica define quem são os donos.");
+  const value = ownerValue(choice, member.id, session.clinic);
+  const after = members.map((item) => (item.id === member.id ? { ...item, owner: value ?? undefined } : item));
+  if (ownersOf(after, session.clinic).length === 0) throw new Error("A clínica precisa de pelo menos um dono ou sócio ativo. Marque outra pessoa antes.");
+  const promoted = choice !== null && member.role !== "admin";
+  await update(ref(db(), `${session.base}/members/${member.id}`), { owner: value, ...(promoted ? { role: "admin" satisfies Role, attends: attends(member) } : {}) });
+  logAudit(session, {
+    action: choice ? `Definiu ${choice === "dono" ? "dono(a)" : "sócio(a)"} da clínica` : "Tirou a marca de dono ou sócio",
+    target: member.name,
+    detail: promoted ? "acesso mudou para Administrador" : undefined,
+    area: "Equipe",
+    refType: "members",
+    refId: member.id,
+  });
+  return { promoted };
+}
+
+/**
  * Exclusao LGPD de um cliente (pedido de privacidade): anonimiza a ficha e os atendimentos (os registros financeiros e
  * a agenda continuam, sem o nome, por obrigacao legal), apaga conta, portal, conversa, lista de espera e pedidos de
  * horario dessa pessoa e marca o pedido como atendido. O login em si e apagado depois pelo servidor (/api/privacy/erase-login).
@@ -642,6 +720,41 @@ export async function eraseClientData(session: Session, request: WithId<PrivacyR
   return { anonymized };
 }
 
+/**
+ * O administrador tira o acesso de um cliente ao site: apaga a conta dele na clinica, o painel, a conversa e a foto. A ficha e os
+ * atendimentos NAO sao tocados (a ficha vai para a lixeira separadamente, em `removeItem`). O login em si e apagado depois pelo
+ * servidor (/api/privacy/erase-login). Diferente da exclusao LGPD (`eraseClientData`), nada e anonimizado: serve para contas de teste,
+ * repetidas ou criadas por engano.
+ */
+export async function removeClientAccess(session: Session, uid: string, name: string): Promise<void> {
+  if (!session.canRelease) throw new Error("Só o administrador remove o acesso de um cliente ao site.");
+  if (uid === session.uid) throw new Error("Você não pode remover o seu próprio acesso.");
+  if ((await get(ref(db(), `${session.base}/members/${uid}`))).exists()) throw new Error("Esta pessoa faz parte da equipe. Mude ou desative o acesso dela em Equipe.");
+  const account = ((await get(ref(db(), `${session.base}/accounts/${uid}`))).val() ?? null) as Account | null;
+  const linked = (await get(query(ref(db(), `${session.base}/clients`), orderByChild("uid"), equalTo(uid))).catch(() => null))?.val() as Record<string, Client> | null;
+  const updates: Updates = {
+    [`accounts/${uid}`]: null,
+    [`portal/${uid}`]: null,
+    [`chats/${uid}`]: null,
+    [`chatMessages/${uid}`]: null,
+    [`accountPhotos/${uid}`]: null,
+  };
+  // As fichas que continuam deixam de apontar para a conta apagada.
+  for (const clientId of Object.keys(linked ?? {})) updates[`clients/${clientId}/uid`] = null;
+  await commit(session.base, updates);
+  // Limpeza complementar: os atendimentos dessas fichas (e os da ficha que ja foi para a lixeira) param de ser copiados para o painel
+  // que nao existe mais. Falhar aqui nao desfaz a remocao principal.
+  const extra: Updates = {};
+  for (const clientId of new Set([...Object.keys(linked ?? {}), ...(account?.clientId ? [account.clientId] : [])])) {
+    const appointments = await get(query(ref(db(), `${session.base}/appointments`), orderByChild("clientId"), equalTo(clientId))).catch(() => null);
+    for (const [id, appointment] of Object.entries((appointments?.val() ?? {}) as Record<string, Appointment>)) {
+      if (appointment.clientUid === uid) extra[`appointments/${id}/clientUid`] = null;
+    }
+  }
+  if (Object.keys(extra).length) await update(ref(db(), session.base), extra).catch(() => undefined);
+  logAudit(session, { action: "Removeu o acesso de cliente ao site", target: name, detail: "conta, painel e conversa apagados; a ficha não foi alterada", area: "Clientes", refType: "accounts", refId: uid });
+}
+
 /** Atendimentos agendados ou confirmados, de hoje em diante, de um profissional (do mais proximo ao mais distante). */
 export async function futureAppointments(session: Session, memberId: string): Promise<WithId<Appointment>[]> {
   const snap = await get(query(ref(db(), `${session.base}/appointments`), orderByChild("date"), startAt(toISODate(new Date()))));
@@ -687,6 +800,8 @@ export async function mergeMember(session: Session, from: WithId<Member>, to: Wi
     [`members/${to.id}/commissionPct`]: from.commissionPct ?? 0,
     [`members/${to.id}/attends`]: from.attends ?? defaultAttends(to.role),
     ...(from.jobTitle && !to.jobTitle ? { [`members/${to.id}/jobTitle`]: from.jobTitle } : {}),
+    // A marca de dono ou socio acompanha a pessoa para o cadastro com login.
+    ...((from.owner === "dono" || from.owner === "socio") && !to.owner ? { [`members/${to.id}/owner`]: from.owner } : {}),
   };
   for (const [id, item] of Object.entries((appointments.val() ?? {}) as Record<string, Appointment>)) {
     if (item.professionalId !== from.id) continue;
@@ -706,19 +821,25 @@ export async function mergeMember(session: Session, from: WithId<Member>, to: Wi
   await commit(session.base, updates);
 }
 
+// As decisoes da sincronizacao conta -> ficha (sem banco) ficam em lib/account-sync.ts; daqui saem para quem ja importava deste arquivo.
+export { accountNeedsSync, accountRecordRemoved };
+
 /**
  * Conta criada pelo proprio cliente (Google ou e-mail) vira ficha em Clientes sozinha, com os dados que ele informou
- * (e-mail, nascimento e "como nos conheceu"). Se ja existe ficha com a mesma conta ou o mesmo celular, so vincula e
- * completa o que faltava. A ficha nova usa uma chave fixa por conta, entao dois aparelhos abertos nao duplicam.
+ * (e-mail, nascimento e "como nos conheceu"). Se ja existe ficha com a mesma conta, o mesmo celular ou o mesmo e-mail, so vincula e
+ * completa o que faltava. A ficha nova usa uma chave fixa por conta, entao dois aparelhos abertos nao duplicam. Quem entrou com o
+ * Google e ainda nao informou o celular espera: com o numero, a conta e ligada a ficha que a recepcao ja tinha, em vez de nascer repetida.
  */
 export async function syncAccountToClient(session: Session, account: WithId<Account>, clients: WithId<Client>[]) {
+  if (accountRecordRemoved(account, clients)) return;
   const existing =
     clients.find((item) => item.id === account.clientId) ??
     clients.find((item) => item.uid === account.id) ??
     (account.phone ? clients.find((item) => !item.uid && samePhone(item.phone, account.phone ?? "")) : undefined) ??
     // Sem celular na conta (ou ficha com outro numero): o mesmo e-mail tambem identifica a pessoa.
-    (account.email ? clients.find((item) => !item.uid && !!item.email && item.email.trim().toLowerCase() === account.email.trim().toLowerCase()) : undefined);
+    clients.find((item) => sameEmailRecord(item, account));
   if (!existing) {
+    if (noPhone(account.phone)) return;
     const id = `conta-${account.id}`;
     const client: Client = {
       name: account.name,
@@ -737,16 +858,9 @@ export async function syncAccountToClient(session: Session, account: WithId<Acco
     ...(!existing.email && account.email ? { email: account.email } : {}),
     ...(!existing.birthDate && account.birthDate ? { birthDate: account.birthDate } : {}),
     ...(!existing.source && account.source ? { source: account.source } : {}),
-    ...(!existing.phone && account.phone ? { phone: account.phone } : {}),
+    ...(noPhone(existing.phone) && !noPhone(account.phone) ? { phone: account.phone as string } : {}),
   };
   if (Object.keys(missing).length) await update(ref(db(), `${session.base}/clients/${existing.id}`), missing);
-}
-
-/** A conta precisa de sincronizacao? (sem ficha vinculada, ou a ficha esta sem os dados que o cliente informou) */
-export function accountNeedsSync(account: WithId<Account>, clients: WithId<Client>[]): boolean {
-  const client = clients.find((item) => item.id === account.clientId);
-  if (!client) return true;
-  return (!client.email && !!account.email) || (!client.birthDate && !!account.birthDate) || (!client.source && !!account.source);
 }
 
 /** Convite para a equipe. Nome, e-mail e celular sao opcionais e preenchem o cadastro de quem recebe o link. */
@@ -884,8 +998,10 @@ async function findAccountFor(session: Session, client: Pick<Client, "phone" | "
   if (client.email?.trim()) lookups.push(["email", client.email.trim()]);
   for (const [field, value] of lookups) {
     const snap = await get(query(ref(db(), `${session.base}/accounts`), orderByChild(field), equalTo(value))).catch(() => null);
-    const free = Object.entries((snap?.val() ?? {}) as Record<string, Account>).find(([, account]) => !account.clientId);
-    if (free) return { ...free[1], id: free[0] };
+    for (const [id, account] of Object.entries((snap?.val() ?? {}) as Record<string, Account>)) {
+      // Livre: nunca teve ficha, ou a ficha que tinha foi excluida (o `clientId` ficou apontando para o vazio).
+      if (!account.clientId || !(await get(ref(db(), `${session.base}/clients/${account.clientId}`))).exists()) return { ...account, id };
+    }
   }
   return null;
 }
@@ -3583,7 +3699,15 @@ export async function savePermissions(session: Session, before: Permissions | nu
   const next = normalizePermissions(after);
   const lines = describePermissionChange(before, next);
   if (lines.length === 0) return;
-  await set(ref(db(), `${session.base}/permissions`), Object.keys(next).length ? next : null);
+  const stored = storedPermissions(next);
+  await set(ref(db(), `${session.base}/permissions`), Object.keys(stored).length ? stored : null).catch((error: Error) => {
+    // As areas novas (Agenda, Extrato, Excluir clientes e as telas de atendimento separadas) so sao aceitas pelas regras novas do banco.
+    const usesNewAreas = Object.values(stored).some((role) => NEW_AREAS.some((key) => role?.[key] !== undefined));
+    if (usesNewAreas && /permission[_ ]denied/i.test(String(error.message))) {
+      throw new Error("O banco ainda não conhece as áreas novas. Publique as regras novas (database.rules.json) no console do Firebase e salve de novo.");
+    }
+    throw error;
+  });
   logAudit(session, { action: "Alterou as permissões por função", target: "Configurações", detail: lines.join(" · ").slice(0, 500), area: "Configurações", refType: "permissions", refId: "permissions" });
   await notify(session, otherAdminIds, { title: "Permissões alteradas", body: `${session.name}: ${lines.join(" · ")}`.slice(0, 220), type: "aprovacao", href: "/configuracoes" }).catch(() => undefined);
 }

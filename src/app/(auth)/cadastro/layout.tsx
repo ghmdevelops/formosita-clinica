@@ -2,7 +2,7 @@ import { pageMetadata } from "@/lib/seo";
 
 export const metadata = pageMetadata({
   title: "Cadastro da equipe",
-  description: "Cadastre sua clínica ou entre na equipe com o convite recebido.",
+  description: "Entre na equipe da clínica com o convite enviado pelo administrador.",
   path: "/cadastro",
   index: false,
 });

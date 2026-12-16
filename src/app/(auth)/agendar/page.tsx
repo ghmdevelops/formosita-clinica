@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { useHoldUpdates } from "@/hooks/use-hold-updates";
 import { useNow } from "@/hooks/use-now";
 import { useValue } from "@/hooks/use-realtime";
 import { sendChatMessage } from "@/lib/actions";
@@ -28,6 +29,7 @@ import { timeOffRanges } from "@/lib/agenda-rules";
 import { addMinutes, availableStarts, rangesFromLockKeys } from "@/lib/schedule";
 import { isValidPhone } from "@/lib/sms";
 import { StepIndicator } from "@/components/booking-steps";
+import { EmailSuggestion } from "@/components/signup-hints";
 import { ProcedurePicker, safeImage } from "@/components/chat/procedure-picker";
 import { PixQr } from "@/components/pix-qr";
 import { SOURCE_OPTIONS, type Account, type PublicBooking } from "@/lib/types";
@@ -53,7 +55,7 @@ interface Sent {
 
 const FALLBACK_NOTICE = "Não foi possível marcar na hora agora. Enviamos como pedido e a clínica confirma por contato.";
 
-function BookingForm({ clinicId, defaultSource, defaultProcedure }: { clinicId: string; defaultSource: string; defaultProcedure: string }) {
+function BookingForm({ clinicId, defaultSource, defaultProcedure, loginHref }: { clinicId: string; defaultSource: string; defaultProcedure: string; loginHref: string }) {
   const { user, profile, member } = useAuth();
   const pub = useValue<PublicBooking>(`publicBooking/${clinicId}`);
   // Cliente logado (cadastro sem liberacao): os dados vem do cadastro e o pedido fica ligado a conta dele.
@@ -129,6 +131,8 @@ function BookingForm({ clinicId, defaultSource, defaultProcedure }: { clinicId: 
     setStepChoice(next);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
+  // Com o dia escolhido ou nos dados finais, uma versao nova do site espera o pedido terminar antes de recarregar a tela.
+  useHoldUpdates(!sent && (pending || !!date || step === 3));
 
   /** Sem horario livre no dia: o cliente entra na lista de espera (usa o nome, o celular e o aceite do formulario). */
   async function joinWaitlist() {
@@ -280,6 +284,10 @@ function BookingForm({ clinicId, defaultSource, defaultProcedure }: { clinicId: 
 
     setPending(true);
     try {
+      // Conta ainda sem celular (entrou com o Google): o numero informado aqui completa o cadastro, e a clinica acha a ficha por ele.
+      if (signedClient && user && account.data && !account.data.phone?.trim()) {
+        await update(ref(firebase().db), { [`clinics/${clinicId}/accounts/${user.uid}/phone`]: phone.trim() }).catch(() => undefined);
+      }
       let notice: string | undefined;
       // Decide com a hora de agora (nao a de quando a tela abriu): a faixa pode ter comecado ou acabado enquanto a pessoa preenchia.
       if (instantMode({ window: info?.instant, requestOnly: procedure.requestOnly, date, now: spClock() }).instant) {
@@ -418,6 +426,24 @@ function BookingForm({ clinicId, defaultSource, defaultProcedure }: { clinicId: 
         <Alert variant="destructive">
           <AlertDescription>{error}</AlertDescription>
         </Alert>
+      )}
+
+      {step === 1 && signedClient && (
+        <p className="rounded-xl border bg-card px-3 py-2 text-sm text-muted-foreground">
+          Agendando como <strong className="font-medium text-foreground">{name || "você"}</strong>: seus dados já vêm preenchidos e o pedido aparece no seu painel.{" "}
+          <Link href="/portal" className="font-medium text-primary underline-offset-4 hover:underline">
+            Ver meu painel
+          </Link>
+        </p>
+      )}
+      {step === 1 && user === null && (
+        <p className="text-sm text-muted-foreground">
+          Já tem conta?{" "}
+          <Link href={loginHref} className="font-medium text-primary underline-offset-4 hover:underline">
+            Entre
+          </Link>{" "}
+          para vir com os seus dados preenchidos e acompanhar o pedido no seu painel. Sem conta também dá para agendar.
+        </p>
       )}
 
       {step === 1 && (
@@ -605,7 +631,10 @@ function BookingForm({ clinicId, defaultSource, defaultProcedure }: { clinicId: 
         </Field>
         <Field label="E-mail (opcional)">
           {(id) => (
-            <Input id={id} type="email" autoComplete="email" className="h-11" value={email} onChange={(e) => setTyped({ ...typed, email: e.target.value })} />
+            <>
+              <Input id={id} type="email" autoComplete="email" className="h-11" value={email} onChange={(e) => setTyped({ ...typed, email: e.target.value })} />
+              <EmailSuggestion email={email} onAccept={(fixed) => setTyped({ ...typed, email: fixed })} />
+            </>
           )}
         </Field>
         <Field label="Observações (opcional)">
@@ -685,6 +714,9 @@ function BookingPageContent() {
   // ?origem=qr (QR Code impresso) marca "Como nos conheceu?"; ?procedimento=<id> vem das paginas de cada procedimento.
   const defaultSource = params.get("origem") === "qr" ? "QR Code" : "";
   const defaultProcedure = params.get("procedimento") ?? "";
+  // Quem entra a partir daqui volta para este mesmo agendamento (clinica, procedimento e origem continuam no endereco).
+  const query = params.toString();
+  const loginHref = `/login?next=${encodeURIComponent(`/agendar${query ? `?${query}` : ""}`)}`;
 
   return (
     <>
@@ -694,7 +726,7 @@ function BookingPageContent() {
         {loading ? (
           <LoadingBlock />
         ) : clinicId ? (
-          <BookingForm key={clinicId} clinicId={clinicId} defaultSource={defaultSource} defaultProcedure={defaultProcedure} />
+          <BookingForm key={clinicId} clinicId={clinicId} defaultSource={defaultSource} defaultProcedure={defaultProcedure} loginHref={loginHref} />
         ) : (
           <Alert>
             <CircleAlert />

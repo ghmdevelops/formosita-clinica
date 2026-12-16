@@ -1,5 +1,6 @@
 "use client";
 
+import { AppVersion } from "@/components/app-version";
 import { BookingLinkBlock } from "@/components/booking-qr-card";
 import { Hint } from "@/components/hint";
 import { InstallAppButton } from "@/components/install-app-button";
@@ -323,6 +324,7 @@ function SettingsContent() {
             <li>iPhone e iPad (Safari): botão Compartilhar → “Adicionar à Tela de Início”.</li>
             <li>Para receber alertas no aparelho, abra o sino no topo e toque em “Ativar notificações”.</li>
           </ul>
+          <AppVersion />
         </CardContent>
       </Card>
     </>

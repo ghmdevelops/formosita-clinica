@@ -21,6 +21,7 @@ import { cancelSalaryDiscount, createSalaryDiscount } from "@/lib/actions";
 import { billOccurrences } from "@/lib/bills";
 import { errorMessage } from "@/lib/firebase";
 import { formatMoney, monthLabel, monthRange, shiftMonth, todayISO } from "@/lib/format";
+import { managesOwners, ownershipOf } from "@/lib/owners";
 import { findSalaryBill, payrollRows, payrollTotals, type PayrollRow } from "@/lib/payroll";
 import { DISCOUNT_KIND_LABEL, ROLE_LABEL, type Bill, type BillPayment, type DiscountKind } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -332,7 +333,7 @@ function PayrollContent() {
       )}
 
       {adding !== null && <DiscountDialog rows={rows} initial={adding} month={month} onClose={() => setAdding(null)} />}
-      {editingMember && <MemberDialog key={editingMember.id} member={editingMember} bills={bills.data} locked={editingMember.id === uid || editingMember.id === clinic.ownerId} tab="salario" onClose={() => setEditing(null)} />}
+      {editingMember && <MemberDialog key={editingMember.id} member={editingMember} bills={bills.data} locked={editingMember.id === uid || (ownershipOf(editingMember, editingMember.id, clinic) !== null && !managesOwners(members.find((item) => item.id === uid), uid, clinic))} tab="salario" onClose={() => setEditing(null)} />}
       {paying?.occurrence && (
         <PayDialog
           key={`${paying.occurrence.bill.id}-${paying.occurrence.month}`}

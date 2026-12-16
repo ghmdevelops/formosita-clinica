@@ -623,3 +623,23 @@ body::before {
     text-align: center;
   }
 }
+
+/*
+ * Avisos que flutuam no rodape da tela (cookies e convite para instalar o aplicativo): ficam acima das barras fixas do celular (a de
+ * agendar do site e a de navegacao do sistema), para nao tampar os botoes principais, e respeitam a area segura do aparelho.
+ */
+@layer components {
+  .fm-floating-notice {
+    bottom: calc(var(--fm-bottom-bar, 0px) + env(safe-area-inset-bottom, 0px));
+  }
+  @media (max-width: 767.98px) {
+    :root:has(.fm-mobile-cta) {
+      --fm-bottom-bar: 4.75rem;
+    }
+  }
+  @media (max-width: 1023.98px) {
+    :root:has(.fm-bottom-nav) {
+      --fm-bottom-bar: 3.5rem;
+    }
+  }
+}

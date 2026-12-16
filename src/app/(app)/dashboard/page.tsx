@@ -277,11 +277,13 @@ function ClinicDashboard() {
               : `${todayAppointments.length} ${todayAppointments.length === 1 ? "atendimento" : "atendimentos"} hoje${isAdmin ? " na clínica" : " na sua agenda"}.`
         }
       >
-        <Button asChild size="lg" className="rounded-full px-5">
-          <Link href={session.can("atendimento") ? "/chat" : "/agenda"}>
-            <CalendarCheck /> Agendar
-          </Link>
-        </Button>
+        {(session.can("chat") || session.can("agenda")) && (
+          <Button asChild size="lg" className="rounded-full px-5">
+            <Link href={session.can("chat") ? "/chat" : "/agenda"}>
+              <CalendarCheck /> Agendar
+            </Link>
+          </Button>
+        )}
       </Welcome>
 
       {teamBasicOnly && (

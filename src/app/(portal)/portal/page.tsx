@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useList, useValue } from "@/hooks/use-realtime";
+import { storePreference } from "@/lib/cookie-consent";
 import { formatDateTime, formatMoney, todayISO } from "@/lib/format";
 import type { Account, ChatThread, ClientNotice, NoticePriority, PortalAppointment, PortalRequest, WithId } from "@/lib/types";
 
@@ -33,21 +34,21 @@ function subscribeSeen(onChange: () => void) {
   };
 }
 
+// Sem os cookies de preferencias a marca vale so enquanto a tela esta aberta (nada e guardado no aparelho).
+let seenThisVisit = 0;
+
 function readSeen(): number {
   try {
-    return Number(localStorage.getItem(SEEN_KEY) ?? 0);
+    return Math.max(seenThisVisit, Number(localStorage.getItem(SEEN_KEY) ?? 0));
   } catch {
-    return 0;
+    return seenThisVisit;
   }
 }
 
 function markNoticesSeen(timestamp: number) {
-  try {
-    localStorage.setItem(SEEN_KEY, String(timestamp));
-    window.dispatchEvent(new Event(SEEN_EVENT));
-  } catch {
-    // Armazenamento bloqueado: o contador apenas nao zera.
-  }
+  seenThisVisit = timestamp;
+  storePreference(SEEN_KEY, String(timestamp));
+  window.dispatchEvent(new Event(SEEN_EVENT));
 }
 
 function NoticeCards({ notices }: { notices: WithId<ClientNotice>[] }) {
